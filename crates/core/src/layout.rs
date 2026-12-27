@@ -1,0 +1,673 @@
+//! Where each label, value, graph and bar sits inside the widget.
+//!
+//! Sizes are logical pixels (96 per inch) until [`Layout::to_pixels`].
+
+use crate::format;
+use crate::settings::{LayoutMode, Settings};
+
+pub const WIDGET_HEIGHT: f64 = 38.0;
+pub const ROW_HEIGHT: f64 = 18.0;
+const ROW_GAP: f64 = 2.0;
+const COLUMN_GAP: f64 = 14.0;
+pub const SIDE_PADDING: f64 = 6.0;
+const LABEL_WIDTH: f64 = 28.0;
+const USAGE_WIDTH: f64 = 34.0;
+const TEMP_WIDTH: f64 = 40.0;
+const GRAPH_LEFT_GAP: f64 = 6.0;
+const MEMORY_LABEL_WIDTH: f64 = 43.0;
+const MEMORY_PERCENT_WIDTH: f64 = 38.0;
+pub const GRAPH_HEIGHT: f64 = 12.0;
+pub const BAR_HEIGHT: f64 = 1.25;
+/// Text in memory rows sits this much higher in measured layouts.
+const BAR_CLEARANCE: f64 = 2.25;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Three cells per row: label, percentage, then temperature or capacity.
+pub const CPU: usize = 0;
+pub const RAM: usize = 3;
+pub const GPU: usize = 6;
+pub const VRAM: usize = 9;
+/// Rows in display order: CPU and GPU stack on the left, RAM and VRAM right.
+const GROUPS: [usize; 4] = [CPU, GPU, RAM, VRAM];
+
+/// Room needed for the widest text each cell can show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontMetrics {
+    pub widths: [f64; 12],
+    pub text_height: f64,
+    pub net_label: f64,
+    pub net_value: f64,
+}
+
+/// The capacity text to reserve room for, for example `23.7/24G`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapacityBudgets {
+    pub ram: String,
+    pub vram: String,
+}
+
+impl Default for CapacityBudgets {
+    fn default() -> Self {
+        Self {
+            ram: format::NO_CAPACITY.into(),
+            vram: format::NO_CAPACITY.into(),
+        }
+    }
+}
+
+impl FontMetrics {
+    /// Measures every value a cell can hold, so changing readings never move
+    /// the columns. `measure` takes the text and whether it is a bold label,
+    /// and returns its width and height.
+    pub fn measure(
+        network_bits: bool,
+        budgets: &CapacityBudgets,
+        mut measure: impl FnMut(&str, bool) -> (f64, f64),
+    ) -> Self {
+        let mut text_height: f64 = 0.0;
+        // Two extra pixels allow for glyphs that overhang their box.
+        let mut width = |text: &str, label: bool| {
+            let (width, height) = measure(text, label);
+            text_height = text_height.max(height.ceil());
+            width.ceil() + 2.0
+        };
+        let mut widths = [0.0; 12];
+        for (index, label) in [(CPU, "CPU"), (GPU, "GPU"), (RAM, "RAM"), (VRAM, "VRAM")] {
+            widths[index] = width(label, true);
+        }
+        let percent = (0..=100)
+            .map(|v| format::percent(Some(f64::from(v))))
+            .chain([format::percent(None)])
+            .fold(0.0, |widest: f64, text| widest.max(width(&text, false)));
+        let temperature = (-74..=200)
+            .map(|v| format::temperature(Some(f64::from(v))))
+            .chain([format::temperature(None)])
+            .fold(0.0, |widest: f64, text| widest.max(width(&text, false)));
+        for group in GROUPS {
+            widths[group + 1] = percent;
+        }
+        widths[CPU + 2] = temperature;
+        widths[GPU + 2] = temperature;
+        for (index, budget) in [(RAM + 2, &budgets.ram), (VRAM + 2, &budgets.vram)] {
+            widths[index] = ('0'..='9')
+                .map(|digit| budget.replace(|c: char| c.is_ascii_digit(), &digit.to_string()))
+                .chain([format::NO_CAPACITY.into()])
+                .fold(0.0, |widest: f64, text| widest.max(width(&text, false)));
+        }
+        let net_label = width("\u{2193}", true).max(width("\u{2191}", true));
+        let units = if network_bits {
+            format::BIT_UNITS
+        } else {
+            format::BYTE_UNITS
+        };
+        let mut net_value = width("--", false);
+        for unit in units {
+            for d in '0'..='9' {
+                net_value = net_value
+                    .max(width(&format!("{d}{d}{d}{unit}"), false))
+                    .max(width(&format!("{d}.{d}{unit}"), false));
+            }
+        }
+        Self {
+            widths,
+            text_height,
+            net_label,
+            // Separates the arrow from the widest value.
+            net_value: net_value + 4.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub mode: LayoutMode,
+    /// The standard full layout, with fixed columns.
+    pub fixed: bool,
+    pub width: f64,
+    pub height: f64,
+    row_height: f64,
+    row_gap: f64,
+    /// Physical pixels per logical pixel, once converted.
+    pub scale: f64,
+    pub cells: [Rect; 12],
+    /// CPU and GPU history. `None` when hidden.
+    pub graphs: [Option<Rect>; 2],
+    /// RAM and VRAM bars. `None` when hidden.
+    pub bars: [Option<Rect>; 2],
+    /// Download arrow and rate, then upload arrow and rate.
+    pub net_cells: Option<[Rect; 4]>,
+    pub shows_temperatures: bool,
+}
+
+impl Layout {
+    /// The standard full layout. Its columns come from the width setting.
+    pub fn fixed(settings: &Settings, font: &FontMetrics) -> Self {
+        Self::build(settings, font, LayoutMode::Full, WIDGET_HEIGHT, true)
+    }
+
+    /// A layout sized from the measured font, for any mode.
+    pub fn measured(
+        settings: &Settings,
+        font: &FontMetrics,
+        mode: LayoutMode,
+        height: f64,
+    ) -> Self {
+        Self::build(settings, font, mode, height, false)
+    }
+
+    fn build(
+        settings: &Settings,
+        font: &FontMetrics,
+        mode: LayoutMode,
+        available_height: f64,
+        fixed: bool,
+    ) -> Self {
+        let full = mode == LayoutMode::Full;
+        let single = mode == LayoutMode::CompactOneRow;
+        let graph_visible = [
+            full && settings.show_cpu_graph,
+            full && settings.show_gpu_graph,
+        ];
+        let shows_graphs = graph_visible[0] || graph_visible[1];
+        let shows_temperatures = settings.shows_temperatures();
+        let shows_details = full || mode == LayoutMode::NoGraphs;
+
+        let mut widths = font.widths;
+        if fixed {
+            let compute = [LABEL_WIDTH, USAGE_WIDTH, TEMP_WIDTH];
+            let memory = [MEMORY_LABEL_WIDTH, MEMORY_PERCENT_WIDTH, 0.0];
+            for (group, cells) in [
+                (CPU, compute),
+                (GPU, compute),
+                (RAM, memory),
+                (VRAM, memory),
+            ] {
+                widths[group..group + 3].copy_from_slice(&cells);
+            }
+        } else if !single {
+            // Stacked rows share column widths. In one row each label keeps its
+            // own, so RAM doesn't reserve room for the longer VRAM.
+            for (a, b) in [(CPU, GPU), (RAM, VRAM)] {
+                for field in 0..3 {
+                    let widest = widths[a + field].max(widths[b + field]);
+                    widths[a + field] = widest;
+                    widths[b + field] = widest;
+                }
+            }
+        }
+        let temperature_width = widths[CPU + 2];
+        if !shows_temperatures {
+            widths[CPU + 2] = 0.0;
+            widths[GPU + 2] = 0.0;
+        }
+        if !shows_details {
+            widths[RAM + 2] = 0.0;
+            widths[VRAM + 2] = 0.0;
+        }
+        let group_width =
+            |group: usize, widths: &[f64; 12]| -> f64 { widths[group..group + 3].iter().sum() };
+        let mut compute = group_width(CPU, &widths);
+        let mut memory = group_width(RAM, &widths);
+        let gpu = group_width(GPU, &widths);
+        let vram = group_width(VRAM, &widths);
+        // Network is added after the configured width, so it never squeezes
+        // the other columns.
+        let net = if settings.show_network {
+            font.net_label + font.net_value
+        } else {
+            0.0
+        };
+
+        let (width, height, row_height, row_gap);
+        if fixed {
+            let inner = f64::from(settings.width) - 2.0 * SIDE_PADDING;
+            memory = (inner * 0.38).clamp(145.0, 170.0);
+            compute = inner - COLUMN_GAP - memory;
+            let graph =
+                (compute - LABEL_WIDTH - USAGE_WIDTH - TEMP_WIDTH - GRAPH_LEFT_GAP).max(24.0);
+            if !shows_temperatures {
+                compute -= temperature_width;
+            }
+            if !shows_graphs {
+                compute -= graph + GRAPH_LEFT_GAP;
+            }
+            width = 2.0 * SIDE_PADDING
+                + COLUMN_GAP
+                + compute
+                + memory
+                + if net > 0.0 { net + COLUMN_GAP } else { 0.0 };
+            widths[RAM + 2] = memory - widths[RAM] - widths[RAM + 1];
+            widths[VRAM + 2] = widths[RAM + 2];
+            height = WIDGET_HEIGHT;
+            row_height = ROW_HEIGHT;
+            row_gap = ROW_GAP;
+        } else {
+            if shows_graphs {
+                compute += GRAPH_LEFT_GAP + 24.0;
+                let minimum = 2.0 * SIDE_PADDING + COLUMN_GAP + compute + memory;
+                // Hidden temperatures release space instead of lengthening graphs.
+                let preferred = f64::from(settings.width)
+                    - if shows_temperatures {
+                        0.0
+                    } else {
+                        temperature_width
+                    };
+                compute += (preferred - minimum).max(0.0);
+            }
+            let columns = if single {
+                compute + gpu + memory + vram + 3.0 * COLUMN_GAP
+            } else {
+                compute + memory + COLUMN_GAP
+            };
+            let net_columns = if single { 2.0 } else { 1.0 };
+            width = 2.0 * SIDE_PADDING
+                + columns
+                + if net > 0.0 {
+                    net_columns * (net + COLUMN_GAP)
+                } else {
+                    0.0
+                };
+            let mut minimum_row =
+                font.text_height + if shows_details { BAR_CLEARANCE } else { 0.0 };
+            if shows_graphs {
+                minimum_row = minimum_row.max(GRAPH_HEIGHT + BAR_HEIGHT);
+            }
+            let nominal_row = ROW_HEIGHT.max(minimum_row);
+            let available = if available_height.is_finite() && available_height > 0.0 {
+                available_height
+            } else {
+                WIDGET_HEIGHT
+            };
+            if single {
+                row_gap = 0.0;
+                row_height = minimum_row.max(nominal_row.min(available));
+                height = row_height;
+            } else {
+                row_gap = (available - 2.0 * nominal_row).clamp(0.0, ROW_GAP);
+                row_height = minimum_row.max(nominal_row.min((available - row_gap) / 2.0));
+                height = 2.0 * row_height + row_gap;
+            }
+        }
+
+        let group_widths = if single {
+            [compute, gpu, memory, vram]
+        } else {
+            [compute, compute, memory, memory]
+        };
+        let mut cells = [Rect::default(); 12];
+        let mut graphs = [None; 2];
+        let mut bars = [None; 2];
+        let mut next_x = SIDE_PADDING;
+        for (index, first) in GROUPS.into_iter().enumerate() {
+            let is_memory = index >= 2;
+            let x = if single {
+                next_x
+            } else if is_memory {
+                SIDE_PADDING + compute + COLUMN_GAP
+            } else {
+                SIDE_PADDING
+            };
+            let y = if single {
+                0.0
+            } else {
+                (index % 2) as f64 * (row_height + row_gap)
+            };
+            let text_height = row_height
+                - if !fixed && shows_details && is_memory {
+                    BAR_CLEARANCE
+                } else {
+                    0.0
+                };
+            let mut cell_x = x;
+            for field in first..first + 3 {
+                cells[field] = Rect {
+                    x: cell_x,
+                    y,
+                    width: widths[field],
+                    height: text_height,
+                };
+                cell_x += widths[field];
+            }
+            if !is_memory && graph_visible[index] {
+                graphs[index] = Some(Rect {
+                    x: cell_x + GRAPH_LEFT_GAP,
+                    y: y + (row_height - GRAPH_HEIGHT) / 2.0,
+                    width: compute - (cell_x - x) - GRAPH_LEFT_GAP,
+                    height: GRAPH_HEIGHT,
+                });
+            }
+            if is_memory && shows_details {
+                bars[index - 2] = Some(Rect {
+                    x,
+                    y: y + row_height - BAR_HEIGHT,
+                    width: memory,
+                    height: BAR_HEIGHT,
+                });
+            }
+            next_x += group_widths[index] + COLUMN_GAP;
+        }
+        let net_cells = (net > 0.0).then(|| {
+            let mut net_cells = [Rect::default(); 4];
+            for row in 0..2 {
+                let (x, y) = if single {
+                    (next_x + row as f64 * (net + COLUMN_GAP), 0.0)
+                } else {
+                    (
+                        SIDE_PADDING + compute + memory + 2.0 * COLUMN_GAP,
+                        row as f64 * (row_height + row_gap),
+                    )
+                };
+                net_cells[2 * row] = Rect {
+                    x,
+                    y,
+                    width: font.net_label,
+                    height: row_height,
+                };
+                net_cells[2 * row + 1] = Rect {
+                    x: x + font.net_label,
+                    y,
+                    width: font.net_value,
+                    height: row_height,
+                };
+            }
+            net_cells
+        });
+
+        Self {
+            mode,
+            fixed,
+            width,
+            height,
+            row_height,
+            row_gap,
+            scale: 1.0,
+            cells,
+            graphs,
+            bars,
+            net_cells,
+            shows_temperatures,
+        }
+    }
+
+    /// Converts to physical pixels, relative to the widget's top left.
+    ///
+    /// Windows' own taskbar rounds each group's start and every column's width
+    /// to whole pixels. Rounding the final positions instead would leave some
+    /// text a pixel or two away from where the mod draws it.
+    pub fn to_pixels(&self, scale: f64) -> Self {
+        let px = |value: f64| (value * scale).round();
+        let (row_height, row_gap) = (px(self.row_height), px(self.row_gap));
+        let row = |y: f64| {
+            if y > 0.0 {
+                row_height + row_gap
+            } else {
+                0.0
+            }
+        };
+        let mut result = self.clone();
+        result.scale = scale;
+        result.width = px(self.width);
+        result.height = px(self.height);
+        result.row_height = row_height;
+        result.row_gap = row_gap;
+
+        for (index, first) in GROUPS.into_iter().enumerate() {
+            let source = &self.cells[first..first + 3];
+            let top = row(source[0].y);
+            let start = px(source[0].x);
+            let is_memory = index >= 2;
+            // Memory text leaves room for its bar in measured layouts.
+            let height = row_height - px(self.row_height - source[0].height);
+            let mut x = start;
+            for field in 0..3 {
+                let width = px(source[field].width);
+                result.cells[first + field] = Rect {
+                    x,
+                    y: top,
+                    width,
+                    height,
+                };
+                x += width;
+            }
+            if is_memory {
+                if let Some(bar) = &mut result.bars[index - 2] {
+                    let height = px(BAR_HEIGHT).max(1.0);
+                    *bar = Rect {
+                        x: start,
+                        y: top + row_height - height,
+                        width: px(bar.width),
+                        height,
+                    };
+                }
+            } else if let Some(graph) = &mut result.graphs[index] {
+                // Only the position is whole: the line itself is smooth.
+                *graph = Rect {
+                    x: x + px(GRAPH_LEFT_GAP),
+                    y: top + ((row_height - px(GRAPH_HEIGHT)) / 2.0).round(),
+                    width: graph.width * scale,
+                    height: graph.height * scale,
+                };
+            }
+        }
+        if let Some(cells) = &mut result.net_cells {
+            for pair in cells.as_chunks_mut::<2>().0 {
+                let (start, top) = (px(pair[0].x), row(pair[0].y));
+                let label = px(pair[0].width);
+                let value = px(pair[1].width);
+                for (cell, x, width) in [(0, start, label), (1, start + label, value)] {
+                    pair[cell] = Rect {
+                        x,
+                        y: top,
+                        width,
+                        height: row_height,
+                    };
+                }
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::settings::TemperatureSource;
+
+    /// Every character six pixels wide and lines fifteen high.
+    pub(crate) fn font(settings: &Settings) -> FontMetrics {
+        FontMetrics::measure(
+            settings.network_bits(),
+            &CapacityBudgets {
+                ram: "23.7/24G".into(),
+                vram: "7.7/7.7G".into(),
+            },
+            |text, _| (text.chars().count() as f64 * 6.0, 15.0),
+        )
+    }
+
+    fn right(rect: Rect) -> f64 {
+        rect.x + rect.width
+    }
+
+    #[test]
+    fn measures_the_widest_possible_values() {
+        let font = font(&Settings::default());
+        assert_eq!(font.widths[CPU], 20.0);
+        assert_eq!(font.widths[VRAM], 26.0);
+        assert_eq!(font.widths[CPU + 1], 26.0); // 100%
+        assert_eq!(font.widths[CPU + 2], 32.0); // 200°C or -74°C
+        assert_eq!(font.widths[RAM + 2], 50.0); // 23.7/24G
+        assert_eq!(font.net_value, 54.0); // "999 KB/s" and the gap
+    }
+
+    #[test]
+    fn fixed_layout_matches_the_recorded_original() {
+        // Text boxes read from the running mod: width 330 (its 300 is below
+        // the minimum), left offset 10, 125% scaling, in physical pixels.
+        let settings = Settings {
+            width: 330,
+            ..Settings::default()
+        };
+        let layout = Layout::fixed(&settings, &font(&settings));
+        assert_eq!((layout.width, layout.height), (330.0, 38.0));
+        let layout = layout.to_pixels(1.25);
+        let origin = (10.0_f64 * 1.25).round();
+        // Left edges, and right edges measured from the pixels on screen.
+        for (cell, left, right_edge) in [
+            (CPU, 21.0, 56.0),
+            (CPU + 1, 56.0, 99.0),
+            (CPU + 2, 99.0, 149.0),
+            (RAM, 237.0, 291.0),
+            (RAM + 1, 291.0, 339.0),
+            (RAM + 2, 339.0, 419.0),
+        ] {
+            let rect = layout.cells[cell];
+            assert_eq!(origin + rect.x, left, "cell {cell} left");
+            assert_eq!(origin + right(rect), right_edge, "cell {cell} right");
+        }
+        // The widget starts 6 px down a 60 px taskbar.
+        assert_eq!(layout.height, 48.0);
+        assert_eq!(6.0 + layout.cells[GPU].y, 32.0);
+        assert_eq!(origin + layout.graphs[0].unwrap().x, 157.0);
+        let [ram, vram] = layout.bars.map(Option::unwrap);
+        assert_eq!((origin + ram.x, origin + right(ram)), (237.0, 418.0));
+        assert_eq!((6.0 + ram.y, ram.height), (27.0, 2.0));
+        // The widget's edge cuts this bar down to one pixel.
+        assert_eq!((6.0 + vram.y, layout.height - vram.y), (53.0, 1.0));
+    }
+
+    #[test]
+    fn whole_scales_change_nothing_but_size() {
+        let settings = Settings {
+            show_network: true,
+            ..Settings::default()
+        };
+        let layout = Layout::fixed(&settings, &font(&settings));
+        let double = layout.to_pixels(2.0);
+        for (a, b) in layout.cells.iter().zip(double.cells) {
+            // Column widths themselves can have a fraction.
+            assert!((a.x * 2.0 - b.x).abs() <= 1.0 && (a.y * 2.0 - b.y).abs() < 1e-9);
+        }
+        assert_eq!(double.net_cells.unwrap()[2].y, 40.0);
+    }
+    #[test]
+    fn default_width_is_410() {
+        let settings = Settings::default();
+        let layout = Layout::fixed(&settings, &font(&settings));
+        assert_eq!(layout.width, 410.0);
+        assert!((right(layout.cells[RAM + 2]) - 404.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hidden_parts_release_their_width() {
+        let full = Settings::default();
+        let font = font(&full);
+        let no_temperatures = Settings {
+            temperature_source: TemperatureSource::Disabled,
+            ..full.clone()
+        };
+        // The mod's documentation: 410 wide, or 370 without temperatures.
+        assert_eq!(Layout::fixed(&no_temperatures, &font).width, 370.0);
+
+        let one_graph = Settings {
+            show_gpu_graph: false,
+            ..full.clone()
+        };
+        let layout = Layout::fixed(&one_graph, &font);
+        assert_eq!(layout.width, 410.0);
+        assert!(layout.graphs[0].is_some() && layout.graphs[1].is_none());
+
+        let no_graphs = Settings {
+            show_cpu_graph: false,
+            ..one_graph
+        };
+        assert!(Layout::fixed(&no_graphs, &font).width < 410.0);
+    }
+
+    #[test]
+    fn network_adds_width_without_moving_anything() {
+        let plain = Settings::default();
+        let with_net = Settings {
+            show_network: true,
+            ..plain.clone()
+        };
+        let font = font(&plain);
+        let (a, b) = (
+            Layout::fixed(&plain, &font),
+            Layout::fixed(&with_net, &font),
+        );
+        assert_eq!(a.cells, b.cells);
+        assert_eq!(b.width - a.width, 14.0 + font.net_label + font.net_value);
+        assert!(right(b.net_cells.unwrap()[1]) <= b.width);
+    }
+
+    #[test]
+    fn every_layout_stays_inside_its_bounds() {
+        for show_network in [false, true] {
+            for temperature_source in [TemperatureSource::Auto, TemperatureSource::Disabled] {
+                let settings = Settings {
+                    show_network,
+                    temperature_source,
+                    ..Settings::default()
+                };
+                let font = font(&settings);
+                for mode in [
+                    LayoutMode::Full,
+                    LayoutMode::NoGraphs,
+                    LayoutMode::CompactTwoRows,
+                    LayoutMode::CompactOneRow,
+                ] {
+                    let layout = Layout::measured(&settings, &font, mode, 48.0);
+                    let rects = layout
+                        .cells
+                        .iter()
+                        .chain(layout.graphs.iter().flatten())
+                        .chain(layout.bars.iter().flatten())
+                        .chain(layout.net_cells.iter().flatten());
+                    for rect in rects {
+                        assert!(rect.x >= SIDE_PADDING && rect.y >= 0.0, "{mode:?} {rect:?}");
+                        assert!(
+                            right(*rect) <= layout.width - SIDE_PADDING + 1e-9
+                                && rect.y + rect.height <= layout.height + 1e-9,
+                            "{mode:?} {rect:?} in {}x{}",
+                            layout.width,
+                            layout.height
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_modes_drop_details_and_use_the_right_row_count() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let two = Layout::measured(&settings, &font, LayoutMode::CompactTwoRows, 48.0);
+        let one = Layout::measured(&settings, &font, LayoutMode::CompactOneRow, 48.0);
+        assert!(two.bars[0].is_none() && two.graphs[0].is_none());
+        assert_eq!(two.cells[RAM + 2].width, 0.0);
+        assert!(two.cells[GPU].y > 0.0);
+        assert_eq!(one.cells[GPU].y, 0.0);
+        assert!(one.width > two.width);
+        assert_eq!(one.height, 18.0);
+    }
+
+    #[test]
+    fn low_taskbars_tighten_the_gap_before_the_rows() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let mode = LayoutMode::CompactTwoRows;
+        assert_eq!(Layout::measured(&settings, &font, mode, 37.0).height, 37.0);
+        assert_eq!(Layout::measured(&settings, &font, mode, 32.0).height, 32.0);
+        // Never lower than the text itself.
+        assert_eq!(Layout::measured(&settings, &font, mode, 20.0).height, 30.0);
+    }
+}

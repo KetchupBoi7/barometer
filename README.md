@@ -3,7 +3,8 @@
 CPU, GPU, RAM and VRAM on the Windows 11 taskbar, with temperatures and history
 graphs. A single small app, written in Rust.
 
-> **Status:** early development. Nothing here is ready to use yet.
+> **Status:** early development. The widget and its readings work. There is no
+> settings window, tray icon or installer yet.
 
 barometer is a standalone port of the Windhawk mod
 [Taskbar System Info](https://github.com/starychenko/windhawk-taskbar-system-info).

@@ -1,0 +1,334 @@
+//! User settings. Keys, defaults and limits match the original mod.
+//!
+//! The mod's `reserveSpace` and `reserveGap` are missing on purpose: they move
+//! the Start button, which is only possible from inside Explorer.
+
+use serde::{Deserialize, Serialize};
+
+use crate::color::Color;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LayoutMode {
+    #[default]
+    Full,
+    NoGraphs,
+    CompactTwoRows,
+    CompactOneRow,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkUnit {
+    #[default]
+    Bytes,
+    Bits,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GpuMemoryMode {
+    #[default]
+    Auto,
+    Dedicated,
+    Shared,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TemperatureSource {
+    #[default]
+    Auto,
+    HwinfoAuto,
+    SharedMemory,
+    GadgetRegistry,
+    WindowsNative,
+    Disabled,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ThermalZoneAggregation {
+    #[default]
+    Average,
+    Hottest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub width: i32,
+    pub preferred_layout: LayoutMode,
+    pub show_cpu_graph: bool,
+    pub show_gpu_graph: bool,
+    pub left_offset: i32,
+    pub monitor: i32,
+    pub all_monitors: bool,
+    pub move_hotkey: String,
+    pub update_interval: i32,
+    pub history_seconds: i32,
+    pub show_network: bool,
+    pub network_unit: NetworkUnit,
+    pub font_size: i32,
+    pub font_family: String,
+    pub text_color: String,
+    pub adaptive_colors: bool,
+    pub graph_color: String,
+    pub warning_color: String,
+    pub critical_color: String,
+    pub text_opacity: i32,
+    pub cpu_warning_temp: i32,
+    pub cpu_critical_temp: i32,
+    pub gpu_warning_temp: i32,
+    pub gpu_critical_temp: i32,
+    pub memory_warning_percent: i32,
+    pub memory_critical_percent: i32,
+    pub gpu_adapter: String,
+    pub gpu_memory_mode: GpuMemoryMode,
+    pub temperature_source: TemperatureSource,
+    pub windows_thermal_zone_filter: String,
+    pub windows_thermal_zone_aggregation: ThermalZoneAggregation,
+    pub cpu_temp_sensor: String,
+    pub gpu_temp_sensor: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            width: 410,
+            preferred_layout: LayoutMode::Full,
+            show_cpu_graph: true,
+            show_gpu_graph: true,
+            left_offset: 10,
+            monitor: 1,
+            all_monitors: false,
+            move_hotkey: String::new(),
+            update_interval: 1,
+            history_seconds: 60,
+            show_network: false,
+            network_unit: NetworkUnit::Bytes,
+            font_size: 11,
+            font_family: "Segoe UI Variable Text".into(),
+            text_color: String::new(),
+            adaptive_colors: true,
+            graph_color: "#78A8FF".into(),
+            warning_color: "#FFFFB900".into(),
+            critical_color: "#FFFF6B6B".into(),
+            text_opacity: 96,
+            cpu_warning_temp: 75,
+            cpu_critical_temp: 85,
+            gpu_warning_temp: 80,
+            gpu_critical_temp: 90,
+            memory_warning_percent: 80,
+            memory_critical_percent: 90,
+            gpu_adapter: String::new(),
+            gpu_memory_mode: GpuMemoryMode::Auto,
+            temperature_source: TemperatureSource::Auto,
+            windows_thermal_zone_filter: String::new(),
+            windows_thermal_zone_aggregation: ThermalZoneAggregation::Average,
+            cpu_temp_sensor: String::new(),
+            gpu_temp_sensor: String::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Reads settings, keeping every valid value. A bad entry falls back to its
+    /// default and is reported, rather than discarding the whole file.
+    pub fn from_toml(text: &str) -> (Self, Vec<String>) {
+        let mut problems = Vec::new();
+        let mut settings = Self::default();
+        match text.parse::<toml::Table>() {
+            Ok(table) => {
+                for (key, value) in table {
+                    let known = toml::Table::try_from(&settings)
+                        .ok()
+                        .filter(|current| current.contains_key(&key));
+                    let Some(mut merged) = known else {
+                        problems.push(format!("unknown setting '{key}' ignored"));
+                        continue;
+                    };
+                    merged.insert(key.clone(), value);
+                    match merged.try_into() {
+                        Ok(next) => settings = next,
+                        Err(_) => problems.push(format!("invalid value for '{key}' ignored")),
+                    }
+                }
+            }
+            Err(error) => problems.push(format!("settings file unreadable: {}", error.message())),
+        }
+        problems.extend(settings.sanitize());
+        (settings, problems)
+    }
+
+    pub fn to_toml(&self) -> String {
+        // Only strings, integers, booleans and unit enums: this cannot fail.
+        toml::to_string(self).unwrap_or_default()
+    }
+
+    /// Applies the mod's limits. Returns a note for each colour it replaced.
+    pub fn sanitize(&mut self) -> Vec<String> {
+        self.width = self.width.clamp(330, 800);
+        self.left_offset = self.left_offset.max(0);
+        self.monitor = self.monitor.clamp(1, 32);
+        self.update_interval = self.update_interval.clamp(1, 10);
+        self.history_seconds = self.history_seconds.clamp(15, 180);
+        self.font_size = self.font_size.clamp(9, 13);
+        self.text_opacity = self.text_opacity.clamp(0, 100);
+        self.cpu_warning_temp = self.cpu_warning_temp.clamp(40, 95);
+        self.cpu_critical_temp = self.cpu_critical_temp.clamp(self.cpu_warning_temp + 1, 105);
+        self.gpu_warning_temp = self.gpu_warning_temp.clamp(40, 105);
+        self.gpu_critical_temp = self.gpu_critical_temp.clamp(self.gpu_warning_temp + 1, 115);
+        self.memory_warning_percent = self.memory_warning_percent.clamp(50, 98);
+        self.memory_critical_percent = self
+            .memory_critical_percent
+            .clamp(self.memory_warning_percent + 1, 100);
+
+        let defaults = Self::default();
+        if self.font_family.is_empty() {
+            self.font_family = defaults.font_family;
+        }
+        let mut problems = Vec::new();
+        if !self.text_color.is_empty() && Color::parse(&self.text_color).is_none() {
+            problems.push("invalid text color; using the system color".into());
+            self.text_color.clear();
+        }
+        for (name, value, default) in [
+            ("graph", &mut self.graph_color, defaults.graph_color),
+            ("warning", &mut self.warning_color, defaults.warning_color),
+            (
+                "critical",
+                &mut self.critical_color,
+                defaults.critical_color,
+            ),
+        ] {
+            if Color::parse(value).is_none() {
+                problems.push(format!("invalid {name} color; using the default"));
+                *value = default;
+            }
+        }
+        problems
+    }
+
+    pub fn shows_temperatures(&self) -> bool {
+        self.temperature_source != TemperatureSource::Disabled
+    }
+
+    pub fn network_bits(&self) -> bool {
+        self.network_unit == NetworkUnit::Bits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_every_mod_setting_that_can_work_outside_explorer() {
+        let table = toml::Table::try_from(Settings::default()).unwrap();
+        let expected = [
+            "width",
+            "preferredLayout",
+            "showCpuGraph",
+            "showGpuGraph",
+            "leftOffset",
+            "monitor",
+            "allMonitors",
+            "moveHotkey",
+            "updateInterval",
+            "historySeconds",
+            "showNetwork",
+            "networkUnit",
+            "fontSize",
+            "fontFamily",
+            "textColor",
+            "adaptiveColors",
+            "graphColor",
+            "warningColor",
+            "criticalColor",
+            "textOpacity",
+            "cpuWarningTemp",
+            "cpuCriticalTemp",
+            "gpuWarningTemp",
+            "gpuCriticalTemp",
+            "memoryWarningPercent",
+            "memoryCriticalPercent",
+            "gpuAdapter",
+            "gpuMemoryMode",
+            "temperatureSource",
+            "windowsThermalZoneFilter",
+            "windowsThermalZoneAggregation",
+            "cpuTempSensor",
+            "gpuTempSensor",
+        ];
+        assert_eq!(expected.len(), 33);
+        assert_eq!(table.len(), expected.len());
+        for key in expected {
+            assert!(table.contains_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn option_names_match_the_mod() {
+        let (settings, problems) = Settings::from_toml(
+            r#"
+            preferredLayout = "compactTwoRows"
+            networkUnit = "bits"
+            gpuMemoryMode = "shared"
+            temperatureSource = "hwinfoAuto"
+            windowsThermalZoneAggregation = "hottest"
+            "#,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(settings.preferred_layout, LayoutMode::CompactTwoRows);
+        assert!(settings.network_bits());
+        assert_eq!(settings.gpu_memory_mode, GpuMemoryMode::Shared);
+        assert_eq!(settings.temperature_source, TemperatureSource::HwinfoAuto);
+    }
+
+    #[test]
+    fn round_trips() {
+        let settings = Settings {
+            width: 500,
+            gpu_adapter: "RTX \"quoted\"".into(),
+            ..Settings::default()
+        };
+        let (loaded, problems) = Settings::from_toml(&settings.to_toml());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(loaded, settings);
+    }
+
+    #[test]
+    fn limits_match_the_mod() {
+        let (settings, _) = Settings::from_toml(
+            "width = 300\nleftOffset = -5\nmonitor = 99\nupdateInterval = 0\nfontSize = 40\n\
+             cpuWarningTemp = 95\ncpuCriticalTemp = 50\nmemoryWarningPercent = 98\nmemoryCriticalPercent = 10",
+        );
+        assert_eq!(settings.width, 330);
+        assert_eq!(settings.left_offset, 0);
+        assert_eq!(settings.monitor, 32);
+        assert_eq!(settings.update_interval, 1);
+        assert_eq!(settings.font_size, 13);
+        assert_eq!(settings.cpu_critical_temp, 96);
+        assert_eq!(settings.memory_critical_percent, 99);
+    }
+
+    #[test]
+    fn one_bad_entry_does_not_lose_the_rest() {
+        let (settings, problems) = Settings::from_toml(
+            "width = \"wide\"\nfontSize = 12\nmystery = 1\ngraphColor = \"blue\"\ntextColor = \"x\"",
+        );
+        assert_eq!(settings.width, 410);
+        assert_eq!(settings.font_size, 12);
+        assert_eq!(settings.graph_color, "#78A8FF");
+        assert_eq!(settings.text_color, "");
+        assert_eq!(problems.len(), 4, "{problems:?}");
+    }
+
+    #[test]
+    fn broken_file_gives_defaults() {
+        let (settings, problems) = Settings::from_toml("width = = 3");
+        assert_eq!(settings, Settings::default());
+        assert_eq!(problems.len(), 1);
+    }
+}
