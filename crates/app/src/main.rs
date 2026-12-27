@@ -1,16 +1,31 @@
 //! barometer: CPU, GPU, RAM and VRAM on the Windows 11 taskbar.
 //!
 //! barometer [--config FILE] [--verbose]   show the widget
+//! barometer --settings [--config FILE]    show the settings window
 //! barometer --readings [COUNT]            print sensor readings instead
 
+// Without this, a console window would open next to the widget.
+#![windows_subsystem = "windows"]
+
+mod icon;
 mod render;
 mod sensors;
+mod settings_window;
+mod startup;
+mod store;
 mod taskbar;
+mod tray;
 mod widget;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
 
 use barometer_core::format;
 use barometer_core::metrics::Memory;
@@ -29,39 +44,63 @@ macro_rules! log {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let mut config = std::env::var_os("APPDATA")
-        .map(|folder| PathBuf::from(folder).join("barometer").join("config.toml"));
+    // Lets text reach the terminal this was started from, if there was one.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    let mut args = std::env::args_os().skip(1);
+    let mut config = store::default_path();
+    let mut settings = false;
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        let arg = arg.to_string_lossy();
+        match &*arg {
             "--readings" => {
-                let count = args.next().and_then(|n| n.parse().ok()).unwrap_or(10);
+                let count = args
+                    .next()
+                    .and_then(|n| n.to_str()?.parse().ok())
+                    .unwrap_or(10);
                 return print_readings(count);
             }
-            "--config" => config = args.next().map(PathBuf::from),
+            "--config" => match args.next() {
+                Some(path) => config = PathBuf::from(path),
+                None => fail("--config needs a file"),
+            },
+            "--settings" => settings = true,
             "--verbose" => VERBOSE.store(true, Ordering::Relaxed),
-            other => {
-                eprintln!("unknown option: {other}");
-                std::process::exit(2);
-            }
+            other => fail(&format!("unknown option: {other}")),
         }
     }
-    if let Err(error) = widget::run(load_settings(config)) {
-        eprintln!("barometer could not start: {error}");
-        std::process::exit(1);
+    // Starting it again is how people look for the settings.
+    let result = if settings || already_running() {
+        settings_window::run(config)
+    } else {
+        widget::run(config).map_err(|error| error.to_string())
+    };
+    if let Err(error) = result {
+        fail(&error);
     }
 }
 
-/// A missing file means defaults. A damaged one keeps whatever is valid.
-fn load_settings(path: Option<PathBuf>) -> Settings {
-    let Some(text) = path.and_then(|path| std::fs::read_to_string(path).ok()) else {
-        return Settings::default();
-    };
-    let (settings, problems) = Settings::from_toml(&text);
-    for problem in problems {
-        eprintln!("settings: {problem}");
+/// Also claims the name, so a widget started later knows about this one.
+fn already_running() -> bool {
+    let name = w!("Local\\barometer-widget");
+    unsafe {
+        let Ok(claim) = CreateMutexW(None, false, name) else {
+            return false;
+        };
+        let taken = GetLastError() == ERROR_ALREADY_EXISTS;
+        if taken {
+            // Or this settings window would keep the name after the widget ends.
+            let _ = CloseHandle(claim);
+        }
+        // Otherwise kept until Windows closes it with the process.
+        taken
     }
-    settings
+}
+
+fn fail(problem: &str) -> ! {
+    eprintln!("barometer: {problem}");
+    let text = HSTRING::from(problem);
+    unsafe { MessageBoxW(None, &text, w!("barometer"), MB_ICONERROR) };
+    std::process::exit(1);
 }
 
 /// Prints samples once a second, for checking against other tools.

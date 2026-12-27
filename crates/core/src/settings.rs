@@ -217,6 +217,21 @@ impl Settings {
     pub fn network_bits(&self) -> bool {
         self.network_unit == NetworkUnit::Bits
     }
+
+    /// Whether both need the same readings, so only the drawing changes.
+    pub fn same_sensors(&self, other: &Self) -> bool {
+        let needs = |s: &Self| {
+            (
+                (s.update_interval, s.show_network),
+                (s.gpu_adapter.clone(), s.gpu_memory_mode),
+                s.temperature_source,
+                s.windows_thermal_zone_filter.clone(),
+                s.windows_thermal_zone_aggregation,
+                (s.cpu_temp_sensor.clone(), s.gpu_temp_sensor.clone()),
+            )
+        };
+        needs(self) == needs(other)
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +338,35 @@ mod tests {
         assert_eq!(settings.graph_color, "#78A8FF");
         assert_eq!(settings.text_color, "");
         assert_eq!(problems.len(), 4, "{problems:?}");
+    }
+
+    #[test]
+    fn knows_which_settings_affect_the_sensors() {
+        let base = Settings::default();
+        let looks = Settings {
+            width: 500,
+            font_size: 12,
+            graph_color: "#FFFFFF".into(),
+            cpu_warning_temp: 60,
+            ..base.clone()
+        };
+        assert!(base.same_sensors(&looks));
+        for changed in [
+            "updateInterval = 5",
+            "showNetwork = true",
+            "gpuAdapter = \"Intel\"",
+            "gpuMemoryMode = \"shared\"",
+            "temperatureSource = \"disabled\"",
+            "windowsThermalZoneFilter = \"a\"",
+            "windowsThermalZoneAggregation = \"hottest\"",
+            "cpuTempSensor = \"a\"",
+            "gpuTempSensor = \"a\"",
+        ] {
+            assert!(
+                !base.same_sensors(&Settings::from_toml(changed).0),
+                "{changed}"
+            );
+        }
     }
 
     #[test]

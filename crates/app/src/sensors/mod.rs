@@ -9,6 +9,8 @@ mod pdh;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+pub use adapter::names as graphics_cards;
+
 use windows::core::w;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -279,7 +281,6 @@ fn next_deadline(previous: Instant, now: Instant, interval: Duration) -> Instant
 
 /// Runs until the returned handle is dropped.
 pub struct Worker {
-    #[expect(dead_code, reason = "read by `update`")]
     settings: Sender<Settings>,
 }
 
@@ -311,7 +312,6 @@ impl Worker {
         Self { settings: sender }
     }
 
-    #[expect(dead_code, reason = "for the settings window, which comes next")]
     pub fn update(&self, settings: Settings) {
         // Fails only if the thread is gone, which leaves nothing to update.
         let _ = self.settings.send(settings);

@@ -1,0 +1,75 @@
+//! The settings file.
+
+use std::io::{Error, ErrorKind, Result};
+use std::path::{Path, PathBuf};
+
+use barometer_core::settings::Settings;
+
+pub fn default_path() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join("barometer")
+        .join("config.toml")
+}
+
+/// A missing file means defaults. A damaged one keeps whatever is valid, and
+/// the second value says what was wrong.
+pub fn load(path: &Path) -> (Settings, Vec<String>) {
+    match std::fs::read_to_string(path) {
+        // Some editors start a file with an invisible marker.
+        Ok(text) => Settings::from_toml(text.trim_start_matches('\u{feff}')),
+        Err(error) if error.kind() == ErrorKind::NotFound => Default::default(),
+        Err(error) => (
+            Settings::default(),
+            vec![format!("settings file unreadable: {error}")],
+        ),
+    }
+}
+
+/// Replaces the file in one step, so it is never left half written.
+pub fn save(path: &Path, settings: &Settings) -> Result<()> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
+    std::fs::create_dir_all(folder)?;
+    let unfinished = path.with_extension("toml.new");
+    std::fs::write(&unfinished, settings.to_toml())?;
+    std::fs::rename(&unfinished, path)
+}
+
+/// Keeps a copy of a damaged file before it is replaced.
+pub fn back_up(path: &Path) -> Result<PathBuf> {
+    let copy = path.with_extension("toml.bak");
+    std::fs::copy(path, &copy)?;
+    Ok(copy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_loads_and_backs_up() {
+        let folder = std::env::temp_dir().join(format!("barometer-test-{}", std::process::id()));
+        let path = folder.join("nested").join("config.toml");
+        assert_eq!(load(&path), (Settings::default(), Vec::new()));
+
+        let settings = Settings {
+            width: 555,
+            gpu_adapter: "RTX".into(),
+            ..Settings::default()
+        };
+        save(&path, &settings).unwrap();
+        save(&path, &settings).unwrap(); // Replaces an existing file too.
+        assert_eq!(load(&path), (settings, Vec::new()));
+
+        std::fs::write(&path, "\u{feff}width = 500\nmystery = 1").unwrap();
+        let (loaded, problems) = load(&path);
+        assert_eq!((loaded.width, problems.len()), (500, 1));
+        let copy = back_up(&path).unwrap();
+        assert!(std::fs::read_to_string(copy).unwrap().contains("mystery"));
+
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

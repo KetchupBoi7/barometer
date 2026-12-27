@@ -76,16 +76,29 @@ fn text(value: &[u16]) -> String {
     String::from_utf16_lossy(&value[..end])
 }
 
-fn from_driver(filter: &str) -> Option<Adapter> {
+/// The names of every real graphics card, to choose from.
+pub fn names() -> Vec<String> {
+    let mut names: Vec<String> = every_adapter()
+        .into_iter()
+        .map(|adapter| adapter.name)
+        // Windows' own stand-in for when there is no card.
+        .filter(|name| !name.is_empty() && !name.starts_with("Microsoft Basic"))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn every_adapter() -> Vec<Adapter> {
     let mut adapters = [D3DKMT_ADAPTERINFO::default(); 16];
     let mut list = D3DKMT_ENUMADAPTERS2 {
         NumAdapters: adapters.len() as u32,
         pAdapters: adapters.as_mut_ptr(),
     };
     if unsafe { D3DKMTEnumAdapters2(&mut list) }.0 != 0 {
-        return None;
+        return Vec::new();
     }
-    let mut best: Option<Adapter> = None;
+    let mut found = Vec::new();
     for info in &adapters[..adapters.len().min(list.NumAdapters as usize)] {
         let registry =
             query::<D3DKMT_ADAPTERREGISTRYINFO>(info.hAdapter, KMTQAITYPE_ADAPTERREGISTRYINFO);
@@ -94,7 +107,7 @@ fn from_driver(filter: &str) -> Option<Adapter> {
         // The type is a set of flags, read here as one number.
         let flags = query::<u32>(info.hAdapter, KMTQAITYPE_ADAPTERTYPE).unwrap_or_default();
         close(info.hAdapter);
-        let candidate = Adapter {
+        found.push(Adapter {
             name: registry
                 .map(|r| {
                     // Copied out because the original may not be aligned.
@@ -106,7 +119,14 @@ fn from_driver(filter: &str) -> Option<Adapter> {
             dedicated: segments.DedicatedVideoMemorySize,
             shared: segments.SharedSystemMemorySize,
             integrated: flags & HYBRID_INTEGRATED != 0,
-        };
+        });
+    }
+    found
+}
+
+fn from_driver(filter: &str) -> Option<Adapter> {
+    let mut best: Option<Adapter> = None;
+    for candidate in every_adapter() {
         if !candidate.name.to_lowercase().contains(filter) {
             continue;
         }

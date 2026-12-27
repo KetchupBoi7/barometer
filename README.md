@@ -3,12 +3,43 @@
 CPU, GPU, RAM and VRAM on the Windows 11 taskbar, with temperatures and history
 graphs. A single small app, written in Rust.
 
-> **Status:** early development. The widget and its readings work. There is no
-> settings window, tray icon or installer yet.
+> **Status:** early development. The widget, its settings and the tray icon work.
+> Moving the widget by mouse, showing it on several monitors and an installer are
+> still to come.
 
 barometer is a standalone port of the Windhawk mod
 [Taskbar System Info](https://github.com/starychenko/windhawk-taskbar-system-info).
 It aims for the same widget and the same settings without needing Windhawk.
+
+## Using it
+
+Start `barometer.exe` and the widget appears on the taskbar, with an icon in the
+notification area (Windows may first put it behind the `^` arrow). Click the icon
+for settings. Right-click it for **Start with Windows** and **Exit**. Starting
+`barometer.exe` a second time also opens the settings.
+
+Changes apply immediately. They are stored in `%APPDATA%\barometer\config.toml`,
+which can also be edited by hand; the names match the original mod's settings.
+A value that can't be used falls back to its default, and the settings window
+keeps a copy of such a file before it saves over it.
+
+**Start with Windows** adds an entry for the current user only and needs no admin
+rights. It also shows up in Task Manager's list of startup apps.
+
+| Option | |
+|---|---|
+| `--settings` | Open only the settings window |
+| `--config FILE` | Use another settings file |
+| `--readings [COUNT]` | Print sensor readings instead of showing the widget |
+| `--verbose` | Print what the widget is doing |
+
+## Building
+
+With [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
+
+```
+cargo build --release
+```
 
 ## Differences from the mod
 

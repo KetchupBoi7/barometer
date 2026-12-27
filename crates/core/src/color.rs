@@ -33,6 +33,16 @@ impl Color {
             b: parsed as u8,
         })
     }
+
+    /// The form that `parse` reads, without transparency when there is none.
+    pub fn to_hex(self) -> String {
+        let Self { a, r, g, b } = self;
+        if a == 0xFF {
+            format!("#{r:02X}{g:02X}{b:02X}")
+        } else {
+            format!("#{a:02X}{r:02X}{g:02X}{b:02X}")
+        }
+    }
 }
 
 pub const DEFAULT_GRAPH: Color = Color::rgb(0x78, 0xA8, 0xFF);
@@ -150,6 +160,13 @@ impl Opacity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_colors_it_can_read() {
+        for hex in ["#0A1B2C", "#800A1B2C", "#00FFFFFF"] {
+            assert_eq!(Color::parse(hex).unwrap().to_hex(), hex);
+        }
+    }
 
     const DARK: Theme = Theme {
         light: false,

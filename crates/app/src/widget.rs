@@ -5,6 +5,7 @@
 //! means this thread must never wait for anything slow.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -22,10 +23,11 @@ use barometer_core::placement::{self, Preferred};
 use barometer_core::settings::{LayoutMode, Settings};
 use barometer_core::state::{Scene, WidgetState};
 
-use crate::log;
 use crate::render::{Font, Renderer};
 use crate::sensors::Worker;
 use crate::taskbar::{self, Geometry, Scanner};
+use crate::tray::Tray;
+use crate::{log, store};
 
 const WINDOW_CLASS: PCWSTR = w!("BarometerWidget");
 const CONTROL_CLASS: PCWSTR = w!("BarometerControl");
@@ -33,6 +35,9 @@ const NEW_SAMPLE: u32 = WM_APP + 1;
 const NEW_GEOMETRY: u32 = WM_APP + 2;
 const REFRESH_THEME: u32 = WM_APP + 3;
 const REATTACH: u32 = WM_APP + 4;
+/// Sent by the settings window after it saved.
+const RELOAD: u32 = WM_APP + 5;
+const NEW_SETTINGS: u32 = WM_APP + 6;
 /// Fires when readings should have arrived but didn't, or to find a taskbar.
 const WATCHDOG: usize = 1;
 
@@ -45,6 +50,8 @@ thread_local! {
 
 struct Widget {
     settings: Settings,
+    config: PathBuf,
+    loaded: (Sender<Settings>, Receiver<Settings>),
     state: WidgetState,
     renderer: Renderer,
     control: HWND,
@@ -52,7 +59,7 @@ struct Widget {
     samples: Receiver<Snapshot>,
     geometries: Receiver<Geometry>,
     scanner: Scanner,
-    _worker: Worker,
+    worker: Worker,
     theme: Theme,
     metrics: Option<FontMetrics>,
     geometry: Option<Geometry>,
@@ -89,7 +96,18 @@ impl Notify {
     }
 }
 
-pub fn run(settings: Settings) -> Result<()> {
+/// Tells a running widget that the settings file changed.
+pub fn notify_saved() {
+    if let Ok(control) = unsafe { FindWindowW(CONTROL_CLASS, PCWSTR::null()) } {
+        Notify(control.0 as isize).post(RELOAD);
+    }
+}
+
+pub fn run(config: PathBuf) -> Result<()> {
+    let (settings, problems) = store::load(&config);
+    for problem in problems {
+        log!("settings: {problem}");
+    }
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         for (name, procedure) in [
@@ -144,7 +162,7 @@ pub fn run(settings: Settings) -> Result<()> {
             samples,
             geometries,
             scanner,
-            _worker: worker,
+            worker,
             theme: taskbar::theme(),
             metrics: None,
             geometry: None,
@@ -152,14 +170,18 @@ pub fn run(settings: Settings) -> Result<()> {
             placed: None,
             previous_left: f64::from(settings.left_offset),
             settings,
+            config: config.clone(),
+            loaded: mpsc::channel(),
         }));
         notify.post(REATTACH);
+        let tray = Tray::start(control, config);
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        drop(tray);
         if let Some(widget) = WIDGET.take() {
             widget.detach();
         }
@@ -189,7 +211,7 @@ unsafe extern "system" fn control_proc(
     };
     if !matches!(
         message,
-        NEW_SAMPLE | NEW_GEOMETRY | REFRESH_THEME | REATTACH | WM_TIMER
+        NEW_SAMPLE | NEW_GEOMETRY | REFRESH_THEME | REATTACH | RELOAD | NEW_SETTINGS | WM_TIMER
     ) {
         return DefWindowProcW(window, message, w, l);
     }
@@ -262,6 +284,20 @@ impl Widget {
                 self.scanner.request();
                 self.attach()?;
             }
+            RELOAD => {
+                // The disk could be slow, and this thread must not wait.
+                let (path, sender) = (self.config.clone(), self.loaded.0.clone());
+                let notify = Notify(self.control.0 as isize);
+                std::thread::spawn(move || {
+                    let _ = sender.send(store::load(&path).0);
+                    notify.post(NEW_SETTINGS);
+                });
+            }
+            NEW_SETTINGS => {
+                if let Some(settings) = self.loaded.1.try_iter().last() {
+                    self.apply(settings)?;
+                }
+            }
             WM_TIMER => {
                 self.state.expire(&self.settings, Instant::now());
                 self.watch(stale_after(self.settings.update_interval));
@@ -270,6 +306,29 @@ impl Widget {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Switches to new settings without restarting.
+    fn apply(&mut self, settings: Settings) -> Result<()> {
+        let old = std::mem::replace(&mut self.settings, settings);
+        let new = &self.settings;
+        if *new == old {
+            return Ok(());
+        }
+        if !new.same_sensors(&old) {
+            self.worker.update(new.clone());
+        }
+        let graph = |s: &Settings| (s.update_interval, s.history_seconds, s.gpu_adapter.clone());
+        if graph(new) != graph(&old) {
+            self.state.clear_history();
+        }
+        if new.left_offset != old.left_offset {
+            self.previous_left = f64::from(new.left_offset);
+        }
+        self.watch(stale_after(new.update_interval));
+        self.metrics = None;
+        self.placed = None;
+        self.refresh()
     }
 
     fn watch(&self, delay: Duration) {
