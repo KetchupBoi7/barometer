@@ -234,18 +234,27 @@ fn resolve_exact(
     // As much as the standard layout may shrink.
     let smallest = (MINIMUM_FONT / f64::from(settings.font_size)).max(0.85);
     let position = position_for(taskbar, preferred, width, 1.0)?;
-    modes(settings.preferred_layout).iter().find_map(|mode| {
-        let stretched = |width| Layout::stretched(settings, font, *mode, taskbar.thickness, width);
+    let height = taskbar.thickness;
+    let fit = |stretched: &dyn Fn(f64) -> Layout| {
         let natural = stretched(0.0);
         let scale = (width / natural.width)
-            .min(taskbar.thickness / natural.height)
+            .min(height / natural.height)
             .min(1.0);
         (scale + EPSILON >= smallest).then(|| Placement {
             position,
             layout: stretched(width / scale),
             scale,
         })
-    })
+    };
+    modes(settings.preferred_layout)
+        .iter()
+        .find_map(|mode| fit(&|width| Layout::stretched(settings, font, *mode, height, width)))
+        .or_else(|| {
+            // Beside a clock on its own, as on most second monitors.
+            [true, false].into_iter().find_map(|temperatures| {
+                fit(&|width| Layout::processors(settings, font, temperatures, height, width))
+            })
+        })
 }
 
 /// The fullest readable layout at or below the preferred one, or `None` when
@@ -307,7 +316,8 @@ fn resolve_rows(
     if settings.match_tray {
         let width = width_of_tray(settings, taskbar).filter(|width| *width > 0.0);
         let found = width.and_then(|w| resolve_exact(settings, taskbar, preferred, font, w));
-        // A clock on its own is narrower than any readable widget.
+        // Without a tray, or beside one narrower than any readable widget, it
+        // keeps its usual width.
         if found.is_some() {
             return found;
         }
@@ -709,8 +719,16 @@ mod tests {
         for spot in [Spot::Offset(300.0), Spot::BesideTray, Spot::Share(0.7)] {
             assert_eq!(found(241.0, spot).0.length, 227.0);
         }
+        // A clock and a bell: only CPU and GPU, then without temperatures.
+        for (width, temperatures) in [(106.0, true), (78.0, false)] {
+            let taskbar = with_tray(width);
+            let found = resolve(&settings, &taskbar, place(offset), &font).unwrap();
+            assert_eq!(found.position.length, width - 14.0);
+            assert_eq!(found.layout.shows_temperatures, temperatures);
+            assert_eq!(found.layout.cells[crate::layout::RAM].width, 0.0);
+        }
         // Too narrow to read, or no tray at all: the usual width.
-        assert_eq!(found(78.0, offset).0.length, 410.0);
+        assert_eq!(found(50.0, offset).0.length, 410.0);
         let none = resolve(&settings, &bar(1600.0, 48.0, &[]), place(offset), &font);
         assert_eq!(none.unwrap().position.length, 410.0);
     }

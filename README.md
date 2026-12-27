@@ -93,7 +93,8 @@ same places:
   main one and returns later.
 - **Even ends:** **Match the clock and tray icons** makes the widget as wide as they
   are, for a taskbar with centred apps. The text can get slightly smaller, and
-  details that still don't fit are left out.
+  details that still don't fit are left out. This works on each monitor by itself:
+  where there is only a clock, the widget shows just CPU and GPU.
 - **No room:** it first shrinks and then uses a smaller layout. If nothing fits, it
   hides, and the tray icon and the settings say so.
 - **Taskbar at the left or right:** the readings are stacked in a column that fits

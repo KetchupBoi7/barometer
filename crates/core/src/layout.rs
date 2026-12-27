@@ -204,6 +204,36 @@ impl Layout {
         Self::build(settings, font, mode, height, false, Some(width))
     }
 
+    /// Only CPU and GPU, for the little width that a clock on its own takes.
+    /// Stretched like [`Self::stretched`].
+    pub fn processors(
+        settings: &Settings,
+        font: &FontMetrics,
+        temperatures: bool,
+        height: f64,
+        width: f64,
+    ) -> Self {
+        let mode = LayoutMode::CompactTwoRows;
+        let mut layout = Self::build(settings, font, mode, height, false, None);
+        layout.shows_temperatures &= temperatures;
+        layout.net_cells = None;
+        for first in [RAM, VRAM] {
+            layout.cells[first..first + 3].fill(Rect::default());
+        }
+        for first in [CPU, GPU] {
+            let last = if layout.shows_temperatures {
+                first + 2
+            } else {
+                layout.cells[first + 2].width = 0.0;
+                first + 1
+            };
+            let cell = &mut layout.cells[last];
+            layout.width = (cell.x + cell.width + SIDE_PADDING).max(width);
+            cell.width = layout.width - SIDE_PADDING - cell.x;
+        }
+        layout
+    }
+
     fn build(
         settings: &Settings,
         font: &FontMetrics,
@@ -947,6 +977,35 @@ pub(crate) mod tests {
                     assert!((wide.width - SIDE_PADDING - edge).abs() < 1e-9, "{mode:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn processors_alone_fill_a_small_width() {
+        let settings = Settings {
+            show_network: true,
+            ..Settings::default()
+        };
+        let font = font(&settings);
+        let with = |temperatures, width| {
+            Layout::processors(&settings, &font, temperatures, 48.0, width).to_pixels(1.0)
+        };
+        for (temperatures, natural) in [(true, 90.0), (false, 58.0)] {
+            assert_eq!(with(temperatures, 0.0).width, natural);
+            let layout = with(temperatures, 100.0);
+            assert_eq!(layout.width, 100.0);
+            let last = if temperatures { 2 } else { 1 };
+            for first in [CPU, GPU] {
+                assert_eq!(right(layout.cells[first + last]), 94.0);
+            }
+            assert_eq!(layout.cells[CPU + 2].width > 0.0, temperatures);
+            assert!(layout.cells[GPU].y > layout.cells[CPU].y);
+            for hidden in [RAM, VRAM] {
+                assert!(layout.cells[hidden..hidden + 3]
+                    .iter()
+                    .all(|c| c.width == 0.0));
+            }
+            assert!(layout.net_cells.is_none() && layout.bars == [None; 2]);
         }
     }
 

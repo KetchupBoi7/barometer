@@ -171,8 +171,7 @@ impl Window {
                     ui,
                     "Match the clock and tray icons",
                     "Makes the widget as wide as they are, so both ends of the taskbar look even. \
-                     Details that don't fit are left out. Beside a clock alone, it keeps its usual \
-                     width.",
+                     Details that don't fit are left out. A clock alone leaves room for CPU and GPU.",
                     &mut s.match_tray,
                 );
                 if s.match_tray || !full {
