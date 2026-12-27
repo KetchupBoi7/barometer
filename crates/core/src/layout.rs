@@ -179,7 +179,7 @@ pub struct Layout {
 impl Layout {
     /// The standard full layout. Its columns come from the width setting.
     pub fn fixed(settings: &Settings, font: &FontMetrics) -> Self {
-        Self::build(settings, font, LayoutMode::Full, WIDGET_HEIGHT, true)
+        Self::build(settings, font, LayoutMode::Full, WIDGET_HEIGHT, true, None)
     }
 
     /// A layout sized from the measured font, for any mode.
@@ -189,7 +189,19 @@ impl Layout {
         mode: LayoutMode,
         height: f64,
     ) -> Self {
-        Self::build(settings, font, mode, height, false)
+        Self::build(settings, font, mode, height, false, None)
+    }
+
+    /// A measured layout stretched to exactly this width, or as wide as its
+    /// content if that needs more. The width setting doesn't count.
+    pub fn stretched(
+        settings: &Settings,
+        font: &FontMetrics,
+        mode: LayoutMode,
+        height: f64,
+        width: f64,
+    ) -> Self {
+        Self::build(settings, font, mode, height, false, Some(width))
     }
 
     fn build(
@@ -198,6 +210,7 @@ impl Layout {
         mode: LayoutMode,
         available_height: f64,
         fixed: bool,
+        exact_width: Option<f64>,
     ) -> Self {
         let full = mode == LayoutMode::Full;
         let single = mode == LayoutMode::CompactOneRow;
@@ -245,8 +258,8 @@ impl Layout {
             |group: usize, widths: &[f64; 12]| -> f64 { widths[group..group + 3].iter().sum() };
         let mut compute = group_width(CPU, &widths);
         let mut memory = group_width(RAM, &widths);
-        let gpu = group_width(GPU, &widths);
-        let vram = group_width(VRAM, &widths);
+        let mut gpu = group_width(GPU, &widths);
+        let mut vram = group_width(VRAM, &widths);
         // Network is added after the configured width, so it never squeezes
         // the other columns.
         let net = if settings.show_network {
@@ -283,13 +296,38 @@ impl Layout {
                 compute += GRAPH_LEFT_GAP + 24.0;
                 let minimum = 2.0 * SIDE_PADDING + COLUMN_GAP + compute + memory;
                 // Hidden temperatures release space instead of lengthening graphs.
-                let preferred = f64::from(settings.width)
-                    - if shows_temperatures {
-                        0.0
-                    } else {
-                        temperature_width
-                    };
+                let preferred = match exact_width {
+                    Some(width) if net > 0.0 => width - net - COLUMN_GAP,
+                    Some(width) => width,
+                    None if shows_temperatures => f64::from(settings.width),
+                    None => f64::from(settings.width) - temperature_width,
+                };
                 compute += (preferred - minimum).max(0.0);
+            } else if let Some(exact) = exact_width {
+                // Every group gets the same extra room, in front of its last
+                // value, so both edges stay aligned.
+                let groups = if single { 4.0 } else { 2.0 };
+                let content = if single {
+                    compute + gpu + memory + vram
+                } else {
+                    compute + memory
+                };
+                let nets = if net > 0.0 { groups / 2.0 } else { 0.0 };
+                let minimum = 2.0 * SIDE_PADDING
+                    + content
+                    + (groups - 1.0) * COLUMN_GAP
+                    + nets * (net + COLUMN_GAP);
+                let extra = (exact - minimum).max(0.0) / groups;
+                for (first, width) in [
+                    (CPU, &mut compute),
+                    (GPU, &mut gpu),
+                    (RAM, &mut memory),
+                    (VRAM, &mut vram),
+                ] {
+                    let detail = widths[first + 2] > 0.0;
+                    widths[first + if detail { 2 } else { 1 }] += extra;
+                    *width += extra;
+                }
             }
             let columns = if single {
                 compute + gpu + memory + vram + 3.0 * COLUMN_GAP
@@ -624,6 +662,7 @@ impl Layout {
         }
         result
     }
+
     /// Converts to physical pixels, relative to the widget's top left.
     ///
     /// Windows' own taskbar rounds each group's start and every column's width
@@ -872,6 +911,40 @@ pub(crate) mod tests {
                             layout.height
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stretches_to_an_exact_width() {
+        for show_network in [false, true] {
+            for temperature_source in [TemperatureSource::Auto, TemperatureSource::Disabled] {
+                let settings = Settings {
+                    show_network,
+                    temperature_source,
+                    ..Settings::default()
+                };
+                let font = font(&settings);
+                for mode in [
+                    LayoutMode::Full,
+                    LayoutMode::NoGraphs,
+                    LayoutMode::CompactTwoRows,
+                    LayoutMode::CompactOneRow,
+                ] {
+                    let with = |width| Layout::stretched(&settings, &font, mode, 48.0, width);
+                    let smallest = with(0.0).width;
+                    assert_eq!(with(smallest - 1.0).width, smallest);
+                    let wide = with(smallest + 50.0);
+                    assert!((wide.width - smallest - 50.0).abs() < 1e-9, "{mode:?}");
+                    // Something ends exactly at the right edge.
+                    let edge = wide
+                        .cells
+                        .iter()
+                        .chain(wide.net_cells.iter().flatten())
+                        .map(|cell| right(*cell))
+                        .fold(0.0, f64::max);
+                    assert!((wide.width - SIDE_PADDING - edge).abs() < 1e-9, "{mode:?}");
                 }
             }
         }

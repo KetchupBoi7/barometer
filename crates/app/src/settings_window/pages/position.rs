@@ -165,8 +165,19 @@ impl Window {
                 ui,
                 "Your taskbar is at the side of the screen. The widget is as wide as it is.",
             );
-        } else if full {
+        } else {
             card(ui, |ui| {
+                toggle(
+                    ui,
+                    "Match the clock and tray icons",
+                    "Makes the widget as wide as they are, so both ends of the taskbar look even. \
+                     Details that don't fit are left out. Beside a clock alone, it keeps its usual \
+                     width.",
+                    &mut s.match_tray,
+                );
+                if s.match_tray || !full {
+                    return;
+                }
                 slider(
                     ui,
                     "Widget width",
@@ -176,11 +187,13 @@ impl Window {
                     "",
                 );
             });
-        } else {
-            hint(
-                ui,
-                "This layout is as wide as its content. Only the full layout has a width setting.",
-            );
+            if !full && !s.match_tray {
+                hint(
+                    ui,
+                    "This layout is as wide as its content. Only the full layout has a width \
+                     setting.",
+                );
+            }
         }
         if put_back {
             self.put_back();

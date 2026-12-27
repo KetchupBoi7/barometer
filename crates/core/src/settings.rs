@@ -1,5 +1,5 @@
 //! User settings. Keys, defaults and limits match the original mod, which
-//! doesn't have `place`.
+//! doesn't have `place` and `matchTray`.
 //!
 //! The mod's `reserveSpace` and `reserveGap` are missing on purpose: they move
 //! the Start button, which is only possible from inside Explorer.
@@ -85,6 +85,8 @@ pub enum ThermalZoneAggregation {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub width: i32,
+    /// As wide as the clock and the tray icons, instead of `width`.
+    pub match_tray: bool,
     pub preferred_layout: LayoutMode,
     pub show_cpu_graph: bool,
     pub show_gpu_graph: bool,
@@ -124,6 +126,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             width: 410,
+            match_tray: false,
             preferred_layout: LayoutMode::Full,
             show_cpu_graph: true,
             show_gpu_graph: true,
@@ -333,9 +336,9 @@ mod tests {
             "gpuTempSensor",
         ];
         assert_eq!(expected.len(), 33);
-        // And place, which is barometer's own.
-        assert_eq!(table.len(), expected.len() + 1);
-        assert!(table.contains_key("place"));
+        // And barometer's own.
+        assert_eq!(table.len(), expected.len() + 2);
+        assert!(table.contains_key("place") && table.contains_key("matchTray"));
         for key in expected {
             assert!(table.contains_key(key), "{key}");
         }

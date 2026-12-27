@@ -12,6 +12,9 @@ const TOLERANCE: f64 = 0.25;
 const EPSILON: f64 = 1e-6;
 /// The main font never shrinks below this.
 const MINIMUM_FONT: f64 = 9.0;
+/// The tray's first icon is further inside its button than the widget's text is
+/// inside the widget.
+const TRAY_INSET: f64 = 4.0;
 /// A widget dropped this close to a named place belongs to it.
 pub const SNAP: f64 = 10.0;
 
@@ -207,6 +210,44 @@ fn position_for(
     None
 }
 
+/// How wide the widget has to be to take as much of the taskbar as the clock
+/// and the tray icons do at the other end.
+fn width_of_tray(settings: &Settings, taskbar: &Taskbar) -> Option<f64> {
+    let tray = taskbar.length - taskbar.tray?;
+    // The space before the widget counts too: the tray has some after it. This
+    // must not use the actual position, or dragging would change the width.
+    let before = match settings.place {
+        Place::Offset => f64::from(settings.left_offset),
+        _ => CLEARANCE,
+    };
+    Some(tray - TRAY_INSET - before)
+}
+
+/// The fullest layout with exactly this width whose text stays readable.
+fn resolve_exact(
+    settings: &Settings,
+    taskbar: &Taskbar,
+    preferred: Preferred,
+    font: &FontMetrics,
+    width: f64,
+) -> Option<Placement> {
+    // As much as the standard layout may shrink.
+    let smallest = (MINIMUM_FONT / f64::from(settings.font_size)).max(0.85);
+    let position = position_for(taskbar, preferred, width, 1.0)?;
+    modes(settings.preferred_layout).iter().find_map(|mode| {
+        let stretched = |width| Layout::stretched(settings, font, *mode, taskbar.thickness, width);
+        let natural = stretched(0.0);
+        let scale = (width / natural.width)
+            .min(taskbar.thickness / natural.height)
+            .min(1.0);
+        (scale + EPSILON >= smallest).then(|| Placement {
+            position,
+            layout: stretched(width / scale),
+            scale,
+        })
+    })
+}
+
 /// The fullest readable layout at or below the preferred one, or `None` when
 /// nothing fits and the widget should hide.
 pub fn resolve(
@@ -263,6 +304,15 @@ fn resolve_rows(
     preferred: Preferred,
     font: &FontMetrics,
 ) -> Option<Placement> {
+    if settings.match_tray {
+        let width = width_of_tray(settings, taskbar).filter(|width| *width > 0.0);
+        let found = width.and_then(|w| resolve_exact(settings, taskbar, preferred, font, w));
+        // A clock on its own is narrower than any readable widget.
+        if found.is_some() {
+            return found;
+        }
+    }
+
     let evaluate = |layout: Layout, minimum_scale: f64| {
         let by_height = if taskbar.thickness > 0.0 {
             taskbar.thickness / layout.height
@@ -627,6 +677,42 @@ mod tests {
             let found = resolve(&settings, &taskbar, place(spot), &font).unwrap();
             assert_eq!(found.position.start, 306.0);
         }
+    }
+
+    #[test]
+    fn matches_the_width_of_the_tray() {
+        let settings = Settings {
+            match_tray: true,
+            ..Settings::default()
+        };
+        let font = font(&settings);
+        let with_tray = |width: f64| Taskbar {
+            start_button: Some(890.0),
+            apps_end: Some(1030.0),
+            tray: Some(1920.0 - width),
+            ..bar(1920.0, 48.0, &[(890.0, 1030.0), (1920.0 - width, 1920.0)])
+        };
+        let found = |width: f64, spot| {
+            let found = resolve(&settings, &with_tray(width), place(spot), &font).unwrap();
+            assert!((found.layout.width * found.scale - found.position.length).abs() < 1e-9);
+            assert!(found.scale * 11.0 >= 9.0);
+            (found.position, found.layout.mode)
+        };
+        let offset = Spot::Offset(10.0);
+        // From 10 to the inside of the tray's first icon, seen from the other end.
+        let (position, mode) = found(241.0, offset);
+        assert_eq!((position.start, position.length), (10.0, 227.0));
+        assert_eq!(mode, LayoutMode::Full);
+        assert_eq!(found(400.0, offset).0.length, 386.0);
+        assert_eq!(found(200.0, offset).1, LayoutMode::NoGraphs);
+        // Moving it doesn't change its width.
+        for spot in [Spot::Offset(300.0), Spot::BesideTray, Spot::Share(0.7)] {
+            assert_eq!(found(241.0, spot).0.length, 227.0);
+        }
+        // Too narrow to read, or no tray at all: the usual width.
+        assert_eq!(found(78.0, offset).0.length, 410.0);
+        let none = resolve(&settings, &bar(1600.0, 48.0, &[]), place(offset), &font);
+        assert_eq!(none.unwrap().position.length, 410.0);
     }
 
     #[test]

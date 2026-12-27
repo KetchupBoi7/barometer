@@ -54,6 +54,8 @@ struct Input {
     pixels_per_point: f64,
     /// How wide the taskbar is, if it is at the side of the screen.
     side: Option<f64>,
+    /// The width to match, if that is wanted.
+    tray: Option<f64>,
 }
 
 impl Preview {
@@ -126,6 +128,7 @@ impl Preview {
             room: f64::from(bar.width() - 2.0 * PADDING),
             pixels_per_point: f64::from(pixels_per_point),
             side,
+            tray: taskbar::tray_width().filter(|_| settings.match_tray),
         };
         if self.drawn.as_ref().is_none_or(|drawn| drawn.from != input) {
             if let Err(error) = self.draw(ui.ctx(), input) {
@@ -164,9 +167,11 @@ impl Preview {
             self.state.budgets(),
             |text, label| renderer.measure(&font, text, label),
         );
+        const LENGTH: f64 = 10_000.0;
         let empty = Taskbar {
             vertical: input.side.is_some(),
-            length: 10_000.0,
+            length: LENGTH,
+            tray: input.tray.map(|width| LENGTH - width),
             thickness: input.side.unwrap_or(f64::from(TASKBAR_HEIGHT)),
             ..Taskbar::default()
         };

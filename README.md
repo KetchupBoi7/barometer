@@ -60,6 +60,9 @@ same places.
   main one and returns later.
 - **Taskbar at the left or right:** the readings are stacked in a column that fits
   the taskbar's width, with or without labels.
+- **Even ends:** **Match the clock and tray icons** makes the widget as wide as they
+  are, for a taskbar with centred apps. The text can get slightly smaller, and
+  details that still don't fit are left out.
 - **No room:** it first shrinks and then uses a smaller layout. If nothing fits, it
   hides, and the tray icon and the settings say so.
 
@@ -82,7 +85,8 @@ cargo build --release
 - Taskbar Styler themes are not supported.
 - While moving the widget, clicking elsewhere keeps the new place. The mod discards
   it.
-- The **Place** setting and the column for taskbars at the side are new.
+- The **Place** and **Match the clock and tray icons** settings and the column for
+  taskbars at the side are new.
 - The interface is in English only.
 
 ## Credits

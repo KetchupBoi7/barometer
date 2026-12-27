@@ -44,6 +44,20 @@ pub fn side_width() -> Option<f64> {
     (height > width && scale > 0.0).then(|| f64::from(width) / scale)
 }
 
+/// How wide the clock and the tray icons are on the main taskbar, in logical
+/// pixels.
+pub fn tray_width() -> Option<f64> {
+    let window = find()?;
+    let (mut frame, mut tray) = (RECT::default(), RECT::default());
+    unsafe {
+        let part = FindWindowExW(Some(window), None, w!("TrayNotifyWnd"), None).ok()?;
+        GetWindowRect(window, &mut frame).ok()?;
+        GetWindowRect(part, &mut tray).ok()?;
+        let scale = f64::from(GetDpiForWindow(window)) / 96.0;
+        (scale > 0.0).then(|| f64::from(frame.right - tray.left) / scale)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geometry {
     /// Which taskbar this describes. Explorer makes a new one when it restarts.
