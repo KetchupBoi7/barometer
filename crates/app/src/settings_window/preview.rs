@@ -1,7 +1,7 @@
 //! The widget as it will look, at the top of every page.
 //!
 //! Drawn by the widget's own code with real readings, on an imaginary taskbar
-//! with plenty of room.
+//! with plenty of room. It runs down the side if the real one does.
 
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
@@ -11,7 +11,7 @@ use eframe::egui::*;
 use barometer_core::color::{Palette, Theme};
 use barometer_core::layout::{FontMetrics, WIDGET_HEIGHT};
 use barometer_core::metrics::Snapshot;
-use barometer_core::placement::{self, Preferred, Taskbar};
+use barometer_core::placement::{self, Preferred, Spot, Taskbar};
 use barometer_core::settings::{LayoutMode, Settings};
 use barometer_core::state::{Scene, WidgetState};
 
@@ -52,6 +52,8 @@ struct Input {
     /// Points it may be wide, and pixels in each.
     room: f64,
     pixels_per_point: f64,
+    /// How wide the taskbar is, if it is at the side of the screen.
+    side: Option<f64>,
 }
 
 impl Preview {
@@ -99,7 +101,16 @@ impl Preview {
             self.theme = taskbar::theme();
         }
 
-        let size = vec2(ui.available_width(), TASKBAR_HEIGHT);
+        let side = taskbar::side_width();
+        // A column needs height. Readings and settings don't change it much, so
+        // the page below stays where it is.
+        let height = match (side, &self.drawn) {
+            (Some(_), Some(drawn)) => {
+                drawn.image.resolution_vec2().y / ui.ctx().pixels_per_point() + 2.0 * PADDING
+            }
+            _ => TASKBAR_HEIGHT,
+        };
+        let size = vec2(ui.available_width(), height);
         let (bar, response) = ui.allocate_exact_size(size, Sense::hover());
         // Windows' own taskbar colours, without the tint of the wallpaper.
         let fill = Color32::from_gray(if self.theme.light { 0xEE } else { 0x1C });
@@ -114,6 +125,7 @@ impl Preview {
             now: self.now,
             room: f64::from(bar.width() - 2.0 * PADDING),
             pixels_per_point: f64::from(pixels_per_point),
+            side,
         };
         if self.drawn.as_ref().is_none_or(|drawn| drawn.from != input) {
             if let Err(error) = self.draw(ui.ctx(), input) {
@@ -152,24 +164,29 @@ impl Preview {
             self.state.budgets(),
             |text, label| renderer.measure(&font, text, label),
         );
-        let wide = Taskbar {
-            width: 10_000.0,
-            height: f64::from(TASKBAR_HEIGHT),
-            occupied: Vec::new(),
+        let empty = Taskbar {
+            vertical: input.side.is_some(),
+            length: 10_000.0,
+            thickness: input.side.unwrap_or(f64::from(TASKBAR_HEIGHT)),
+            ..Taskbar::default()
         };
-        let found = placement::resolve(settings, &wide, Preferred::default(), &metrics);
+        let preferred = Preferred {
+            spot: Spot::Offset(0.0),
+            previous: 0.0,
+        };
+        let found = placement::resolve(settings, &empty, preferred, &metrics);
         let Some(found) = found else {
             self.drawn = None;
             return Ok(());
         };
         // A wide widget in a narrow window is shown smaller, but complete.
-        let fit = (input.room / found.position.width).min(1.0);
+        let fit = (input.room / found.layout.width).min(1.0);
         let scale = found.scale * fit * input.pixels_per_point;
         let layout = found.layout.to_pixels(scale);
         let palette = Palette::resolve(settings, input.theme);
         let scene = self.state.scene(&layout, settings, &palette, input.now);
         let font = renderer.font(family, size * scale, layout.mode)?;
-        let surface = renderer.draw(&layout, &scene, &font)?;
+        let surface = renderer.draw(&layout, &scene, &font, None)?;
         let size = [surface.width as usize, surface.height as usize];
         let image = ColorImage::from_rgba_premultiplied(size, &surface.rgba());
         self.drawn = Some(Drawn {

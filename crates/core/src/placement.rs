@@ -1,7 +1,10 @@
 //! Finds a free gap on the taskbar and the fullest layout that fits it.
+//!
+//! Positions run along the taskbar: from the left on a horizontal one, and from
+//! the top on one at the side of the screen.
 
 use crate::layout::{FontMetrics, Layout, CPU, GPU, ROW_HEIGHT};
-use crate::settings::{LayoutMode, Settings};
+use crate::settings::{LayoutMode, Place, Settings};
 
 /// Space kept clear of taskbar buttons and edges.
 pub const CLEARANCE: f64 = 6.0;
@@ -9,35 +12,72 @@ const TOLERANCE: f64 = 0.25;
 const EPSILON: f64 = 1e-6;
 /// The main font never shrinks below this.
 const MINIMUM_FONT: f64 = 9.0;
+/// A widget dropped this close to a named place belongs to it.
+pub const SNAP: f64 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Interval {
-    pub left: f64,
-    pub right: f64,
+    pub start: f64,
+    pub end: f64,
 }
 
 /// The taskbar's size and the buttons on it, in logical pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Taskbar {
-    pub width: f64,
-    pub height: f64,
+    /// At the left or right side of the screen.
+    pub vertical: bool,
+    pub length: f64,
+    pub thickness: f64,
     pub occupied: Vec<Interval>,
+    /// Where the Start button begins.
+    pub start_button: Option<f64>,
+    /// Where the last app button ends.
+    pub apps_end: Option<f64>,
+    /// Where the notification area begins.
+    pub tray: Option<f64>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Where the widget should go, if there is room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    /// This far along the taskbar.
+    Offset(f64),
+    /// A share of the available travel, so it suits any screen size.
+    Share(f64),
+    BeforeStart,
+    AfterApps,
+    BesideTray,
+}
+
+impl Spot {
+    /// The start of a widget of this length.
+    fn wanted(self, taskbar: &Taskbar, length: f64) -> f64 {
+        let travel = (taskbar.length - length).max(0.0);
+        match self {
+            Self::Offset(offset) => offset,
+            Self::Share(share) => share * travel,
+            Self::BeforeStart => taskbar
+                .start_button
+                .map_or(0.0, |start| start - CLEARANCE - length),
+            Self::AfterApps => taskbar.apps_end.map_or(0.0, |end| end + CLEARANCE),
+            Self::BesideTray => taskbar
+                .tray
+                .map_or(travel, |tray| tray - CLEARANCE - length),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preferred {
-    /// Distance from the left edge, used without a saved position.
-    pub left: f64,
+    pub spot: Spot,
     /// Where the widget was before, to break ties.
-    pub previous_left: f64,
-    /// A dragged position, as a share of the available travel.
-    pub fraction: Option<f64>,
+    pub previous: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Position {
-    pub left: f64,
-    pub width: f64,
+    pub start: f64,
+    pub length: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,82 +88,116 @@ pub struct Placement {
     pub scale: f64,
 }
 
+impl Placement {
+    /// The position as a share of the available travel.
+    pub fn share(&self, taskbar: &Taskbar) -> f64 {
+        let travel = taskbar.length - self.position.length;
+        if travel > 0.0 {
+            (self.position.start / travel).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The named place that is at most this far away, if any.
+    pub fn place(&self, taskbar: &Taskbar, within: f64) -> Option<Place> {
+        let Position { start, length } = self.position;
+        [
+            (Place::BesideTray, taskbar.tray.is_some()),
+            (Place::BeforeStart, taskbar.start_button.is_some()),
+            (Place::AfterApps, taskbar.apps_end.is_some()),
+        ]
+        .into_iter()
+        .filter(|(_, known)| *known)
+        .map(|(place, _)| place)
+        .find(|place| (place.spot(0).wanted(taskbar, length) - start).abs() <= within)
+    }
+
+    /// The top left corner relative to the taskbar's, in physical pixels.
+    pub fn corner(&self, taskbar: &Taskbar, pixels: f64) -> (f64, f64) {
+        let scale = self.scale * pixels;
+        let (length, across) = self.layout.extent(taskbar.vertical);
+        // A widget made smaller by a thin taskbar is centred in its space.
+        let slack = (self.position.length - length * self.scale).max(0.0);
+        let along = ((self.position.start + slack / 2.0) * pixels).round();
+        let thickness = (taskbar.thickness * pixels).round();
+        let aside = ((thickness - across * scale) / 2.0).round();
+        if taskbar.vertical {
+            (aside, along)
+        } else {
+            (along, aside)
+        }
+    }
+}
+
 /// Gaps where the widget may go, already clear of buttons and edges.
 pub fn free_gaps(taskbar: &Taskbar) -> Vec<Interval> {
     let mut occupied: Vec<Interval> = taskbar
         .occupied
         .iter()
-        .filter(|i| i.left.is_finite() && i.right.is_finite() && i.right > i.left)
+        .filter(|i| i.start.is_finite() && i.end.is_finite() && i.end > i.start)
         .map(|i| Interval {
-            left: i.left - CLEARANCE,
-            right: i.right + CLEARANCE,
+            start: i.start - CLEARANCE,
+            end: i.end + CLEARANCE,
         })
         .collect();
-    occupied.sort_by(|a, b| a.left.total_cmp(&b.left));
+    occupied.sort_by(|a, b| a.start.total_cmp(&b.start));
     // A final empty interval closes the last gap.
     occupied.push(Interval {
-        left: taskbar.width - CLEARANCE,
-        right: taskbar.width,
+        start: taskbar.length - CLEARANCE,
+        end: taskbar.length,
     });
     let mut gaps = Vec::new();
-    let mut end = CLEARANCE;
+    let mut free_from = CLEARANCE;
     for item in occupied {
-        let left = item.left.min(taskbar.width - CLEARANCE);
-        if left > end {
+        let end = item.start.min(taskbar.length - CLEARANCE);
+        if end > free_from {
             gaps.push(Interval {
-                left: end,
-                right: left,
+                start: free_from,
+                end,
             });
         }
-        end = end.max(item.right);
+        free_from = free_from.max(item.end);
     }
     gaps
 }
 
+/// The best gap for a widget of this length, or of at least `minimum` of it.
 fn position_for(
     taskbar: &Taskbar,
     preferred: Preferred,
-    layout: &Layout,
-    minimum_scale: f64,
+    full: f64,
+    minimum: f64,
 ) -> Option<Position> {
-    if !taskbar.width.is_finite() || taskbar.width <= 0.0 || !taskbar.height.is_finite() {
-        return None;
-    }
-    if taskbar.height > 0.0 && taskbar.height / layout.height + EPSILON < minimum_scale {
+    if !taskbar.length.is_finite() || taskbar.length <= 0.0 || !taskbar.thickness.is_finite() {
         return None;
     }
     let gaps = free_gaps(taskbar);
-    // Size matters more than distance: use the full width if any gap allows it,
-    // then the widest one that keeps the text readable.
+    // Size matters more than distance: use the full length if any gap allows
+    // it, then the longest one that keeps the text readable.
     for shrink in [false, true] {
         let mut best: Option<(Position, f64, f64)> = None;
         for gap in &gaps {
-            let room = gap.right - gap.left;
-            let width = if shrink {
-                layout.width.min(room)
-            } else {
-                layout.width
-            };
-            if width + EPSILON < layout.width * minimum_scale || room + EPSILON < width {
+            let room = gap.end - gap.start;
+            let length = if shrink { full.min(room) } else { full };
+            if length + EPSILON < full * minimum || room + EPSILON < length {
                 continue;
             }
-            let wanted = preferred
-                .fraction
-                .map_or(preferred.left, |f| f * (taskbar.width - width).max(0.0));
-            let left = wanted.min(gap.right - width).max(gap.left);
-            let distance = (left - wanted).abs();
-            let moved = (left - preferred.previous_left).abs();
+            let wanted = preferred.spot.wanted(taskbar, length);
+            let start = wanted.min(gap.end - length).max(gap.start);
+            let distance = (start - wanted).abs();
+            let moved = (start - preferred.previous).abs();
             let better = best
                 .as_ref()
                 .is_none_or(|(position, best_distance, best_moved)| {
-                    width > position.width + EPSILON
-                        || ((width - position.width).abs() <= EPSILON
+                    length > position.length + EPSILON
+                        || ((length - position.length).abs() <= EPSILON
                             && (distance < best_distance - TOLERANCE
                                 || ((distance - best_distance).abs() <= TOLERANCE
                                     && moved < best_moved - TOLERANCE)))
                 });
             if better {
-                best = Some((Position { left, width }, distance, moved));
+                best = Some((Position { start, length }, distance, moved));
             }
         }
         if let Some((position, ..)) = best {
@@ -141,14 +215,65 @@ pub fn resolve(
     preferred: Preferred,
     font: &FontMetrics,
 ) -> Option<Placement> {
+    if taskbar.vertical {
+        resolve_column(settings, taskbar, preferred, font)
+    } else {
+        resolve_rows(settings, taskbar, preferred, font)
+    }
+}
+
+/// Moves the widget by some distance. Where buttons are in the way it goes to
+/// their other side. Returns `None` at the end of the taskbar.
+pub fn step(
+    settings: &Settings,
+    taskbar: &Taskbar,
+    from: f64,
+    by: f64,
+    font: &FontMetrics,
+) -> Option<Placement> {
+    let mut offset = from + by;
+    while (-CLEARANCE..=taskbar.length).contains(&offset) {
+        let preferred = Preferred {
+            spot: Spot::Offset(offset),
+            previous: from,
+        };
+        let placement = resolve(settings, taskbar, preferred, font)?;
+        if (placement.position.start - from) * by.signum() > TOLERANCE {
+            return Some(placement);
+        }
+        offset += by.signum() * CLEARANCE;
+    }
+    None
+}
+
+fn modes(preferred: LayoutMode) -> &'static [LayoutMode] {
+    use LayoutMode::{CompactOneRow, CompactTwoRows, Full, NoGraphs};
+    match preferred {
+        Full => &[Full, NoGraphs, CompactTwoRows, CompactOneRow],
+        NoGraphs => &[NoGraphs, CompactTwoRows, CompactOneRow],
+        CompactTwoRows => &[CompactTwoRows, CompactOneRow],
+        // The same readings in another shape: two rows need less width.
+        CompactOneRow => &[CompactOneRow, CompactTwoRows],
+    }
+}
+
+fn resolve_rows(
+    settings: &Settings,
+    taskbar: &Taskbar,
+    preferred: Preferred,
+    font: &FontMetrics,
+) -> Option<Placement> {
     let evaluate = |layout: Layout, minimum_scale: f64| {
-        let position = position_for(taskbar, preferred, &layout, minimum_scale)?;
-        let by_height = if taskbar.height > 0.0 {
-            taskbar.height / layout.height
+        let by_height = if taskbar.thickness > 0.0 {
+            taskbar.thickness / layout.height
         } else {
             1.0
         };
-        let scale = (position.width / layout.width).min(by_height).min(1.0);
+        if by_height + EPSILON < minimum_scale {
+            return None;
+        }
+        let position = position_for(taskbar, preferred, layout.width, minimum_scale)?;
+        let scale = (position.length / layout.width).min(by_height).min(1.0);
         Some(Placement {
             position,
             layout,
@@ -168,15 +293,8 @@ pub fn resolve(
         }
     }
 
-    use LayoutMode::{CompactOneRow, CompactTwoRows, Full, NoGraphs};
-    let modes: &[LayoutMode] = match settings.preferred_layout {
-        Full => &[Full, NoGraphs, CompactTwoRows, CompactOneRow],
-        NoGraphs => &[NoGraphs, CompactTwoRows, CompactOneRow],
-        CompactTwoRows => &[CompactTwoRows, CompactOneRow],
-        // The same readings in another shape: two rows need less width.
-        CompactOneRow => &[CompactOneRow, CompactTwoRows],
-    };
-    let measured = |mode| Layout::measured(settings, font, mode, taskbar.height);
+    let modes = modes(settings.preferred_layout);
+    let measured = |mode| Layout::measured(settings, font, mode, taskbar.thickness);
     if let Some(placement) = modes.iter().find_map(|mode| evaluate(measured(*mode), 1.0)) {
         return Some(placement);
     }
@@ -195,6 +313,30 @@ pub fn resolve(
     best
 }
 
+/// For a taskbar at the side of the screen, which the mod doesn't support.
+fn resolve_column(
+    settings: &Settings,
+    taskbar: &Taskbar,
+    preferred: Preferred,
+    font: &FontMetrics,
+) -> Option<Placement> {
+    let font_scale = (MINIMUM_FONT / f64::from(settings.font_size)).min(1.0);
+    // Dropping detail comes before smaller text, as on a horizontal taskbar.
+    const STEPS: i32 = 6;
+    (0..=STEPS).find_map(|step| {
+        let scale = 1.0 - (1.0 - font_scale) * f64::from(step) / f64::from(STEPS);
+        modes(settings.preferred_layout).iter().find_map(|mode| {
+            let layout = Layout::column(settings, font, *mode, taskbar.thickness / scale)?;
+            let position = position_for(taskbar, preferred, layout.height * scale, 1.0)?;
+            Some(Placement {
+                position,
+                layout,
+                scale,
+            })
+        })
+    })
+}
+
 fn fits_fixed_cells(layout: &Layout, font: &FontMetrics) -> bool {
     font.text_height <= ROW_HEIGHT
         && (0..12).all(|index| {
@@ -211,12 +353,16 @@ mod tests {
     /// The taskbar this was developed on: 1920x60 physical pixels at 125%.
     fn real_taskbar() -> Taskbar {
         let px = |left: f64, width: f64| Interval {
-            left: left / 1.25,
-            right: (left + width) / 1.25,
+            start: left / 1.25,
+            end: (left + width) / 1.25,
         };
         Taskbar {
-            width: 1536.0,
-            height: 48.0,
+            vertical: false,
+            length: 1536.0,
+            thickness: 48.0,
+            start_button: Some(877.0 / 1.25),
+            apps_end: Some(1043.0 / 1.25),
+            tray: Some(1619.0 / 1.25),
             occupied: vec![
                 px(877.0, 55.0),
                 px(933.0, 55.0),
@@ -226,21 +372,22 @@ mod tests {
         }
     }
 
-    fn bar(width: f64, height: f64, occupied: &[(f64, f64)]) -> Taskbar {
+    fn bar(length: f64, thickness: f64, occupied: &[(f64, f64)]) -> Taskbar {
         Taskbar {
-            width,
-            height,
+            length,
+            thickness,
             occupied: occupied
                 .iter()
-                .map(|&(left, right)| Interval { left, right })
+                .map(|&(start, end)| Interval { start, end })
                 .collect(),
+            ..Taskbar::default()
         }
     }
 
-    fn at(left: f64) -> Preferred {
+    fn at(offset: f64) -> Preferred {
         Preferred {
-            left,
-            ..Preferred::default()
+            spot: Spot::Offset(offset),
+            previous: 0.0,
         }
     }
 
@@ -256,8 +403,8 @@ mod tests {
         assert_eq!(
             placement.position,
             Position {
-                left: 10.0,
-                width: 410.0
+                start: 10.0,
+                length: 410.0
             }
         );
         assert_eq!(placement.scale, 1.0);
@@ -272,11 +419,11 @@ mod tests {
         };
         let mut taskbar = real_taskbar();
         taskbar.occupied.push(Interval {
-            left: 16.0,
-            right: 334.0,
+            start: 16.0,
+            end: 334.0,
         });
         let placement = resolve(&settings, &taskbar, at(10.0), &font(&settings)).unwrap();
-        assert_eq!(placement.position.left, 340.0);
+        assert_eq!(placement.position.start, 340.0);
         assert_eq!(placement.scale, 1.0);
     }
 
@@ -291,12 +438,12 @@ mod tests {
             gaps,
             vec![
                 Interval {
-                    left: 6.0,
-                    right: 394.0
+                    start: 6.0,
+                    end: 394.0
                 },
                 Interval {
-                    left: 606.0,
-                    right: 894.0
+                    start: 606.0,
+                    end: 894.0
                 },
             ]
         );
@@ -315,7 +462,7 @@ mod tests {
         // 380 px free on the left would need shrinking; the right gap doesn't.
         let taskbar = bar(1600.0, 48.0, &[(392.0, 900.0), (1500.0, 1600.0)]);
         let placement = resolve(&settings, &taskbar, at(10.0), &font(&settings)).unwrap();
-        assert_eq!(placement.position.left, 906.0);
+        assert_eq!(placement.position.start, 906.0);
         assert_eq!(placement.scale, 1.0);
     }
 
@@ -380,8 +527,8 @@ mod tests {
     fn a_dragged_position_is_a_share_of_the_travel() {
         let settings = Settings::default();
         let preferred = Preferred {
-            fraction: Some(1.0),
-            ..Preferred::default()
+            spot: Spot::Share(1.0),
+            previous: 0.0,
         };
         let placement = resolve(
             &settings,
@@ -391,7 +538,7 @@ mod tests {
         )
         .unwrap();
         // The far right, less the edge clearance.
-        assert_eq!(placement.position.left, 1600.0 - 410.0 - CLEARANCE);
+        assert_eq!(placement.position.start, 1600.0 - 410.0 - CLEARANCE);
     }
 
     #[test]
@@ -399,14 +546,152 @@ mod tests {
         let settings = Settings::default();
         let taskbar = bar(1712.0, 48.0, &[(422.0, 1290.0)]);
         // Both gaps are equally far from the middle.
-        for (previous_left, expected) in [(0.0, 6.0), (1500.0, 1296.0)] {
+        for (previous, expected) in [(0.0, 6.0), (1500.0, 1296.0)] {
             let preferred = Preferred {
-                left: 651.0,
-                previous_left,
-                fraction: None,
+                spot: Spot::Offset(651.0),
+                previous,
             };
             let placement = resolve(&settings, &taskbar, preferred, &font(&settings)).unwrap();
-            assert_eq!(placement.position.left, expected);
+            assert_eq!(placement.position.start, expected);
+        }
+    }
+
+    /// A 1080p screen with the taskbar on its left: Start and four apps in the
+    /// middle, the clock at the bottom.
+    fn side(thickness: f64) -> Taskbar {
+        Taskbar {
+            vertical: true,
+            start_button: Some(430.0),
+            apps_end: Some(650.0),
+            tray: Some(900.0),
+            ..bar(1080.0, thickness, &[(430.0, 650.0), (900.0, 1080.0)])
+        }
+    }
+
+    fn place(spot: Spot) -> Preferred {
+        Preferred {
+            spot,
+            previous: 0.0,
+        }
+    }
+
+    #[test]
+    fn named_places_touch_what_they_are_named_after() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let taskbar = real_taskbar();
+        let start = |spot| {
+            let found = resolve(&settings, &taskbar, place(spot), &font).unwrap();
+            assert_eq!(found.scale, 1.0);
+            (found.position.start, found.place(&taskbar, SNAP))
+        };
+        let (before, name) = start(Spot::BeforeStart);
+        assert!((before - (877.0 / 1.25 - CLEARANCE - 410.0)).abs() < 1e-9);
+        assert_eq!(name, Some(Place::BeforeStart));
+        let (tray, name) = start(Spot::BesideTray);
+        assert!((tray - (1619.0 / 1.25 - CLEARANCE - 410.0)).abs() < 1e-9);
+        assert_eq!(name, Some(Place::BesideTray));
+        let (after, name) = start(Spot::AfterApps);
+        assert!((after - (1043.0 / 1.25 + CLEARANCE)).abs() < 1e-9);
+        assert_eq!(name, Some(Place::AfterApps));
+        // Somewhere in between has no name.
+        assert_eq!(start(Spot::Offset(10.0)).1, None);
+    }
+
+    #[test]
+    fn named_places_work_without_their_neighbour() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let empty = bar(1600.0, 48.0, &[]);
+        let start = |spot| {
+            let found = resolve(&settings, &empty, place(spot), &font).unwrap();
+            (found.position.start, found.place(&empty, SNAP))
+        };
+        assert_eq!(start(Spot::BeforeStart), (CLEARANCE, None));
+        assert_eq!(start(Spot::AfterApps), (CLEARANCE, None));
+        assert_eq!(start(Spot::BesideTray), (1600.0 - 410.0 - CLEARANCE, None));
+    }
+
+    #[test]
+    fn a_left_aligned_start_button_leaves_one_gap() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let taskbar = Taskbar {
+            start_button: Some(0.0),
+            apps_end: Some(300.0),
+            tray: Some(1400.0),
+            ..bar(1600.0, 48.0, &[(0.0, 300.0), (1400.0, 1600.0)])
+        };
+        // There is no room before Start, so the nearest place is after the apps.
+        for spot in [Spot::BeforeStart, Spot::AfterApps, Spot::Offset(10.0)] {
+            let found = resolve(&settings, &taskbar, place(spot), &font).unwrap();
+            assert_eq!(found.position.start, 306.0);
+        }
+    }
+
+    #[test]
+    fn arrow_keys_pass_over_buttons_and_stop_at_the_end() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let taskbar = bar(1600.0, 48.0, &[(500.0, 700.0)]);
+        let go =
+            |from, by| step(&settings, &taskbar, from, by, &font).map(|found| found.position.start);
+        assert_eq!(go(20.0, 10.0), Some(30.0));
+        // 494 - 410 is the last place before the buttons, 706 the first after.
+        assert_eq!(go(80.0, 10.0), Some(84.0));
+        assert_eq!(go(84.0, 10.0), Some(706.0));
+        assert_eq!(go(706.0, -10.0), Some(84.0));
+        assert_eq!(go(6.0, -10.0), None);
+        assert_eq!(go(1600.0 - 410.0 - CLEARANCE, 10.0), None);
+    }
+
+    #[test]
+    fn a_side_taskbar_gets_a_column() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        for thickness in [48.0, 72.0, 156.0] {
+            let taskbar = side(thickness);
+            let found = resolve(&settings, &taskbar, place(Spot::Offset(10.0)), &font).unwrap();
+            assert_eq!(found.scale, 1.0, "{thickness}");
+            assert_eq!(found.layout.mode, LayoutMode::Full);
+            assert_eq!(found.layout.width, thickness);
+            assert_eq!(found.position.start, 10.0);
+            assert_eq!(found.position.length, found.layout.height);
+            assert_eq!(found.corner(&taskbar, 1.25), (0.0, 13.0));
+        }
+    }
+
+    #[test]
+    fn a_column_drops_detail_then_shrinks_then_hides() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let found = |room: f64, thickness: f64| {
+            let taskbar = Taskbar {
+                vertical: true,
+                ..bar(1080.0, thickness, &[(12.0 + room, 1080.0)])
+            };
+            resolve(&settings, &taskbar, place(Spot::Offset(0.0)), &font)
+                .map(|found| (found.layout.mode, found.scale))
+        };
+        assert_eq!(found(300.0, 48.0), Some((LayoutMode::Full, 1.0)));
+        assert_eq!(found(230.0, 48.0), Some((LayoutMode::NoGraphs, 1.0)));
+        assert_eq!(found(190.0, 48.0), Some((LayoutMode::CompactTwoRows, 1.0)));
+        assert_eq!(found(60.0, 48.0), None);
+        // Too thin for the text at its full size.
+        let (mode, scale) = found(600.0, 36.0).unwrap();
+        assert!(mode == LayoutMode::Full && scale < 1.0 && scale * 11.0 >= 9.0);
+        assert_eq!(found(600.0, 20.0), None);
+    }
+
+    #[test]
+    fn a_share_round_trips() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        for taskbar in [bar(1600.0, 48.0, &[]), side(48.0)] {
+            let first = resolve(&settings, &taskbar, place(Spot::Offset(123.0)), &font).unwrap();
+            let spot = Spot::Share(first.share(&taskbar));
+            let again = resolve(&settings, &taskbar, place(spot), &font).unwrap();
+            assert!((first.position.start - again.position.start).abs() < 1e-9);
         }
     }
 }

@@ -1,8 +1,9 @@
-//! The settings file.
+//! The settings file, and the one with places the widget was moved to.
 
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
+use barometer_core::positions::Positions;
 use barometer_core::settings::Settings;
 
 pub fn default_path() -> PathBuf {
@@ -28,14 +29,40 @@ pub fn load(path: &Path) -> (Settings, Vec<String>) {
 }
 
 /// Replaces the file in one step, so it is never left half written.
-pub fn save(path: &Path, settings: &Settings) -> Result<()> {
+fn replace(path: &Path, text: &str) -> Result<()> {
     let folder = path
         .parent()
         .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
     std::fs::create_dir_all(folder)?;
     let unfinished = path.with_extension("toml.new");
-    std::fs::write(&unfinished, settings.to_toml())?;
+    std::fs::write(&unfinished, text)?;
     std::fs::rename(&unfinished, path)
+}
+
+pub fn save(path: &Path, settings: &Settings) -> Result<()> {
+    replace(path, &settings.to_toml())
+}
+
+fn positions_path(config: &Path) -> PathBuf {
+    config.with_extension("positions.toml")
+}
+
+/// Leaves out positions that these settings replaced, also in the file: the
+/// old values could come back later, and the positions must not.
+pub fn load_positions(config: &Path, settings: &Settings) -> Positions {
+    let text = std::fs::read_to_string(positions_path(config)).unwrap_or_default();
+    let saved = Positions::from_toml(&text);
+    let mut positions = saved.clone();
+    positions.reconcile(settings);
+    if positions != saved && !saved.is_empty() {
+        // If this fails, the same happens the next time.
+        let _ = save_positions(config, &positions);
+    }
+    positions
+}
+
+pub fn save_positions(config: &Path, positions: &Positions) -> Result<()> {
+    replace(&positions_path(config), &positions.to_toml())
 }
 
 /// Keeps a copy of a damaged file before it is replaced.
@@ -48,6 +75,8 @@ pub fn back_up(path: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use barometer_core::placement::Spot;
+    use barometer_core::positions::Dropped;
 
     #[test]
     fn saves_loads_and_backs_up() {
@@ -70,6 +99,28 @@ mod tests {
         let copy = back_up(&path).unwrap();
         assert!(std::fs::read_to_string(copy).unwrap().contains("mystery"));
 
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn replaced_positions_do_not_come_back() {
+        let folder = std::env::temp_dir().join(format!("barometer-moved-{}", std::process::id()));
+        let path = folder.join("config.toml");
+        let settings = Settings::default();
+        assert!(load_positions(&path, &settings).is_empty());
+        assert!(!folder.exists());
+
+        let mut positions = Positions::default();
+        positions.record(&settings, "a", Dropped::Share(0.5));
+        save_positions(&path, &positions).unwrap();
+        assert_eq!(load_positions(&path, &settings), positions);
+        let other = Settings {
+            left_offset: 50,
+            ..settings.clone()
+        };
+        let spot = |positions: &Positions| positions.spot(&settings, "a");
+        assert_eq!(spot(&load_positions(&path, &other)), Spot::Offset(10.0));
+        assert_eq!(spot(&load_positions(&path, &settings)), Spot::Offset(10.0));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

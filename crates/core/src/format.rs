@@ -4,8 +4,11 @@ use crate::metrics::Memory;
 
 pub const NO_PERCENT: &str = "--%";
 pub const NO_CAPACITY: &str = "--/--G";
+pub const NO_USED: &str = "--G";
 pub const BYTE_UNITS: [&str; 3] = [" KB/s", " MB/s", " GB/s"];
 pub const BIT_UNITS: [&str; 3] = [" Kbps", " Mbps", " Gbps"];
+/// For narrow taskbars, where the unit itself has no room.
+pub const SHORT_UNITS: [&str; 3] = ["K", "M", "G"];
 
 fn fixed(value: f64, decimals: bool) -> String {
     // Halves round away from zero, unlike `format!`.
@@ -53,8 +56,18 @@ pub fn capacity(memory: Option<Memory>, vram: bool) -> String {
     format!("{}/{}G", fixed(used, true), fixed(total, decimals))
 }
 
+/// Only the used memory, such as `14.5G`, for taskbars too narrow for both.
+pub fn used(memory: Option<Memory>) -> String {
+    memory
+        .filter(|m| m.used_gib.is_finite() && m.total_gib > 0.0)
+        .map_or_else(
+            || NO_USED.into(),
+            |m| format!("{}G", fixed(m.used_gib, true)),
+        )
+}
+
 /// A rate with at most three digits, so the column width never changes.
-pub fn network_rate(bytes_per_second: Option<f64>, bits: bool) -> String {
+pub fn network_rate(bytes_per_second: Option<f64>, bits: bool, short: bool) -> String {
     let Some(rate) = bytes_per_second.filter(|v| v.is_finite() && *v >= 0.0) else {
         return "--".into();
     };
@@ -63,6 +76,7 @@ pub fn network_rate(bytes_per_second: Option<f64>, bits: bool) -> String {
     } else {
         (1024.0, BYTE_UNITS)
     };
+    let units = if short { SHORT_UNITS } else { units };
     let mut value = if bits { rate * 8.0 } else { rate } / step;
     let mut unit = 0;
     while value >= 999.5 && unit < 2 {
@@ -118,18 +132,24 @@ mod tests {
     fn unusable_capacities_show_placeholders() {
         assert_eq!(capacity(None, false), "--/--G");
         assert_eq!(capacity(memory(1.0, 0.0), false), "--/--G");
+        assert_eq!(used(None), "--G");
+        assert_eq!(used(memory(14.52, 24.0)), "14.5G");
         assert_eq!(capacity(memory(f64::NAN, 8.0), true), "--/--G");
     }
 
     #[test]
     fn network_rates_never_exceed_three_digits() {
-        assert_eq!(network_rate(Some(0.0), false), "0.0 KB/s");
-        assert_eq!(network_rate(Some(1536.0), false), "1.5 KB/s");
-        assert_eq!(network_rate(Some(10.0 * 1024.0), false), "10 KB/s");
-        assert_eq!(network_rate(Some(1000.0 * 1024.0), false), "1.0 MB/s");
-        assert_eq!(network_rate(Some(125_000.0), true), "1.0 Mbps");
-        assert_eq!(network_rate(Some(1e15), false), "999 GB/s");
-        assert_eq!(network_rate(Some(-1.0), false), "--");
-        assert_eq!(network_rate(None, true), "--");
+        assert_eq!(network_rate(Some(0.0), false, false), "0.0 KB/s");
+        assert_eq!(network_rate(Some(1536.0), false, false), "1.5 KB/s");
+        assert_eq!(network_rate(Some(10.0 * 1024.0), false, false), "10 KB/s");
+        assert_eq!(
+            network_rate(Some(1000.0 * 1024.0), false, false),
+            "1.0 MB/s"
+        );
+        assert_eq!(network_rate(Some(125_000.0), true, false), "1.0 Mbps");
+        assert_eq!(network_rate(Some(1e15), false, false), "999 GB/s");
+        assert_eq!(network_rate(Some(-1.0), false, false), "--");
+        assert_eq!(network_rate(None, true, false), "--");
+        assert_eq!(network_rate(Some(1536.0 * 1024.0), false, true), "1.5M");
     }
 }

@@ -12,6 +12,8 @@ mod sensors;
 
 use eframe::egui::*;
 
+pub use position::Surroundings;
+
 use super::controls::{focus_ring, notice};
 use super::{look, Window};
 
@@ -91,7 +93,7 @@ impl Window {
                     self.notices(ui);
                     match self.page {
                         Page::Content => self.content(ui),
-                        Page::Position => position::show(ui, &mut self.settings),
+                        Page::Position => self.position(ui),
                         Page::Appearance => {
                             appearance::show(ui, &mut self.settings, &self.lists.fonts);
                         }

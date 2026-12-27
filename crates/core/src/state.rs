@@ -10,12 +10,20 @@ use crate::layout::{CapacityBudgets, Layout, Rect, CPU, GPU, RAM, VRAM};
 use crate::metrics::{Memory, Snapshot};
 use crate::settings::Settings;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Align {
+    Start,
+    End,
+    Center,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     pub rect: Rect,
     pub text: String,
-    /// Labels are bold and left aligned; values are regular and right aligned.
+    /// Labels are bold.
     pub label: bool,
+    pub align: Align,
     pub color: Color,
     pub opacity: f64,
 }
@@ -155,6 +163,11 @@ impl WidgetState {
                     rect,
                     text,
                     label,
+                    align: match (layout.centered, label) {
+                        (true, _) => Align::Center,
+                        (false, true) => Align::Start,
+                        (false, false) => Align::End,
+                    },
                     color: alert_or(level, palette.text),
                     opacity: if label {
                         palette.opacity.label
@@ -165,6 +178,13 @@ impl WidgetState {
             }
         };
         let normal = AlertLevel::Normal;
+        let capacity = |memory, vram| {
+            if layout.short_capacity {
+                format::used(memory)
+            } else {
+                format::capacity(memory, vram)
+            }
+        };
         let rows = [
             (
                 CPU,
@@ -187,7 +207,7 @@ impl WidgetState {
                 "RAM",
                 format::percent(ram.map(|m| m.percent)),
                 self.ram_alert,
-                format::capacity(ram, false),
+                capacity(ram, false),
                 normal,
             ),
             (
@@ -195,7 +215,7 @@ impl WidgetState {
                 "VRAM",
                 format::percent(vram.map(|m| m.percent)),
                 self.vram_alert,
-                format::capacity(vram, true),
+                capacity(vram, true),
                 normal,
             ),
         ];
@@ -207,7 +227,7 @@ impl WidgetState {
         if let Some(cells) = layout.net_cells {
             let network = latest.and_then(|s| s.network);
             let bits = settings.network_bits();
-            let rate = |value| format::network_rate(value, bits);
+            let rate = |value| format::network_rate(value, bits, layout.short_rates);
             add(cells[0], "\u{2193}".into(), true, normal);
             add(cells[1], rate(network.map(|n| n.down)), false, normal);
             add(cells[2], "\u{2191}".into(), true, normal);
@@ -364,6 +384,37 @@ mod tests {
         assert_eq!(state.budgets().ram, "23.7/24G");
         assert_eq!(state.budgets().vram, "7.7/7.7G");
         assert!(!state.push(sample(Instant::now()), &settings));
+    }
+
+    #[test]
+    fn narrow_columns_use_short_texts() {
+        let settings = Settings {
+            show_network: true,
+            ..Settings::default()
+        };
+        let now = Instant::now();
+        let mut state = WidgetState::default();
+        state.push(sample(now), &settings);
+        let palette = Palette::resolve(
+            &settings,
+            Theme {
+                light: false,
+                high_contrast: None,
+            },
+        );
+        let mode = crate::settings::LayoutMode::Full;
+        let words_at = |thickness| {
+            let layout = Layout::column(&settings, &font(&settings), mode, thickness).unwrap();
+            let scene = state.scene(&layout, &settings, &palette, now);
+            assert_eq!(scene.graphs.len(), 2);
+            let texts = scene.texts.iter().map(|t| t.text.clone());
+            (texts.collect::<Vec<_>>(), scene.texts[0].align)
+        };
+        let (narrow, align) = words_at(48.0);
+        assert!(align == Align::Center && narrow.contains(&"10.2G".into()));
+        let (wide, align) = words_at(156.0);
+        assert!(align == Align::Start && wide.contains(&"10.2/24G".into()));
+        assert_eq!(narrow.len(), wide.len());
     }
 
     #[test]

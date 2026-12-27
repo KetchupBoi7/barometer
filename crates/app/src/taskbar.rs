@@ -1,5 +1,6 @@
 //! Finds the taskbar, the buttons on it, and its colours.
 
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -20,14 +21,27 @@ use barometer_core::color::{Color, HighContrast, Theme};
 use barometer_core::placement::{Interval, Taskbar};
 
 use crate::log;
+use crate::monitors::{self, Bar};
 
 /// Several changes in a row, such as an app opening, cause one scan.
 const SETTLE: Duration = Duration::from_millis(120);
 /// Catches changes Windows didn't announce.
 const RESCAN: Duration = Duration::from_secs(15);
+const LATE_TASKBAR: Duration = Duration::from_secs(2);
 
+/// The primary monitor's taskbar.
 pub fn find() -> Option<HWND> {
     unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok()
+}
+
+/// How wide the taskbar is in logical pixels, if it is at the side.
+pub fn side_width() -> Option<f64> {
+    let window = find()?;
+    let mut frame = RECT::default();
+    unsafe { GetWindowRect(window, &mut frame) }.ok()?;
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let scale = f64::from(unsafe { GetDpiForWindow(window) }) / 96.0;
+    (height > width && scale > 0.0).then(|| f64::from(width) / scale)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,18 +50,33 @@ pub struct Geometry {
     pub window: isize,
     /// Physical pixels per logical pixel.
     pub scale: f64,
-    pub height_px: i32,
+    /// Where it is on the screen while it isn't hidden.
+    pub area: RECT,
     /// In logical pixels.
     pub taskbar: Taskbar,
 }
 
-/// Scans the taskbar on its own thread: it can take a while to answer.
+pub enum Request {
+    /// Monitors or taskbars may have come or gone.
+    Find,
+    /// Which taskbars matter from now on.
+    Watch(Vec<isize>),
+    /// Something moved on this one.
+    Changed(isize),
+}
+
+pub enum Update {
+    Bars(Vec<Bar>),
+    Geometry(Geometry),
+}
+
+/// Scans taskbars on its own thread: they can take a while to answer.
 pub struct Scanner {
-    requests: Sender<()>,
+    requests: Sender<Request>,
 }
 
 impl Scanner {
-    pub fn start(publish: impl Fn(Geometry) + Send + 'static) -> Self {
+    pub fn start(publish: impl Fn(Update) + Send + 'static) -> Self {
         let (requests, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             if let Err(error) = scan_loop(&receiver, publish) {
@@ -57,57 +86,130 @@ impl Scanner {
         Self { requests }
     }
 
-    pub fn request(&self) {
+    pub fn request(&self, request: Request) {
         // Fails only if the thread has ended, when no scan is possible.
-        let _ = self.requests.send(());
+        let _ = self.requests.send(request);
     }
 
-    pub fn sender(&self) -> Sender<()> {
+    pub fn sender(&self) -> Sender<Request> {
         self.requests.clone()
     }
 }
 
-fn scan_loop(requests: &Receiver<()>, publish: impl Fn(Geometry)) -> Result<()> {
+/// What the next round has to do.
+#[derive(Default)]
+struct Work {
+    watched: Vec<isize>,
+    changed: Vec<isize>,
+    find: bool,
+    /// When to look for taskbars again. Explorer creates them one by one.
+    again: Option<Instant>,
+}
+
+impl Work {
+    /// Returns whether more of the same is likely to follow at once.
+    fn add(&mut self, request: Request) -> bool {
+        match request {
+            Request::Find => {
+                self.find = true;
+                self.again = Some(Instant::now() + LATE_TASKBAR);
+                true
+            }
+            Request::Watch(windows) => {
+                let new = windows.iter().filter(|w| !self.watched.contains(w));
+                self.changed.extend(new);
+                self.watched = windows;
+                false
+            }
+            Request::Changed(window) => {
+                if !self.changed.contains(&window) {
+                    self.changed.push(window);
+                }
+                true
+            }
+        }
+    }
+}
+
+fn scan_loop(requests: &Receiver<Request>, publish: impl Fn(Update)) -> Result<()> {
     let automation: IUIAutomation = unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?
     };
-    let mut last = None;
+    let mut bars: Vec<Bar> = Vec::new();
+    let mut known: HashMap<isize, Geometry> = HashMap::new();
+    let mut work = Work {
+        find: true,
+        ..Work::default()
+    };
     loop {
-        let started = Instant::now();
-        match find().map(|window| scan(&automation, window)) {
-            Some(Ok(geometry)) => {
-                log!(
-                    "scan took {:.0} ms",
-                    started.elapsed().as_secs_f64() * 1000.0
-                );
-                if last.as_ref() != Some(&geometry) {
-                    log!("taskbar changed: {geometry:?}");
-                    last = Some(geometry.clone());
-                    publish(geometry);
-                }
+        if std::mem::take(&mut work.find) {
+            let found = monitors::bars();
+            if found != bars {
+                log!("taskbars: {found:?}");
+                bars = found;
+                known.retain(|window, _| bars.iter().any(|bar| bar.window == *window));
+                publish(Update::Bars(bars.clone()));
             }
-            // Keep the last known positions rather than guess that it's empty.
-            Some(Err(error)) => log!("taskbar scan failed: {error}"),
-            None => last = None,
+            work.changed.clone_from(&work.watched);
         }
-        match requests.recv_timeout(RESCAN) {
-            Ok(()) => {
+        let changed = std::mem::take(&mut work.changed);
+        for bar in &bars {
+            if !changed.contains(&bar.window) || !work.watched.contains(&bar.window) {
+                continue;
+            }
+            let started = Instant::now();
+            match scan(&automation, bar) {
+                Ok(geometry) => {
+                    log!(
+                        "scan took {:.0} ms",
+                        started.elapsed().as_secs_f64() * 1000.0
+                    );
+                    if known.get(&bar.window) != Some(&geometry) {
+                        log!("taskbar changed: {geometry:?}");
+                        known.insert(bar.window, geometry.clone());
+                        publish(Update::Geometry(geometry));
+                    }
+                }
+                // Keep the last known positions rather than guess it's empty.
+                Err(error) => log!("taskbar scan failed: {error}"),
+            }
+        }
+
+        let wait = match work.again {
+            _ if bars.is_empty() => LATE_TASKBAR,
+            Some(time) => time.saturating_duration_since(Instant::now()),
+            None => RESCAN,
+        };
+        match requests.recv_timeout(wait) {
+            Ok(request) => {
+                let mut more = work.add(request);
                 // Wait for the taskbar's own animation to stop, but not for long.
                 let limit = Instant::now() + SETTLE * 5;
-                while Instant::now() < limit && requests.recv_timeout(SETTLE).is_ok() {}
+                while more && Instant::now() < limit {
+                    match requests.recv_timeout(SETTLE) {
+                        Ok(request) => {
+                            work.add(request);
+                        }
+                        Err(_) => more = false,
+                    }
+                }
             }
-            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                work.again = None;
+                work.find = true;
+            }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
 }
 
-fn scan(automation: &IUIAutomation, window: HWND) -> Result<Geometry> {
-    let mut bar = RECT::default();
-    let mut found: Vec<RECT> = Vec::new();
+fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Geometry> {
+    let window = HWND(bar.window as *mut _);
+    let mut frame = RECT::default();
+    let mut found: Vec<(RECT, Part)> = Vec::new();
     unsafe {
-        GetWindowRect(window, &mut bar)?;
+        GetWindowRect(window, &mut frame)?;
         let cache = automation.CreateCacheRequest()?;
         for property in [
             UIA_BoundingRectanglePropertyId,
@@ -130,34 +232,123 @@ fn scan(automation: &IUIAutomation, window: HWND) -> Result<Geometry> {
             let class = String::from_utf16_lossy(&element.CachedClassName()?);
             let id = String::from_utf16_lossy(&element.CachedAutomationId()?);
             let kind = element.CachedControlType()?;
-            if is_obstacle(&class, &id, kind) {
-                found.push(element.CachedBoundingRectangle()?);
+            if let Some(part) = part(&class, &id, kind) {
+                found.push((element.CachedBoundingRectangle()?, part));
             }
         }
         // The tray's own window also covers the space between its icons.
         if let Ok(tray) = FindWindowExW(Some(window), None, w!("TrayNotifyWnd"), None) {
             let mut rect = RECT::default();
             if IsWindowVisible(tray).as_bool() && GetWindowRect(tray, &mut rect).is_ok() {
-                found.push(rect);
+                found.push((rect, Part::Tray));
             }
         }
         let scale = f64::from(GetDpiForWindow(window)) / 96.0;
         Ok(Geometry {
-            window: window.0 as isize,
+            window: bar.window,
             scale,
-            height_px: bar.bottom - bar.top,
-            taskbar: Taskbar {
-                width: f64::from(bar.right - bar.left) / scale,
-                height: f64::from(bar.bottom - bar.top) / scale,
-                occupied: merge(found, bar)
-                    .into_iter()
-                    .map(|(left, right)| Interval {
-                        left: f64::from(left - bar.left) / scale,
-                        right: f64::from(right - bar.left) / scale,
-                    })
-                    .collect(),
-            },
+            area: shown_area(frame, bar.monitor.bounds),
+            taskbar: describe(found, frame, scale),
         })
+    }
+}
+
+/// Where a taskbar is when it isn't hidden: at the edge it belongs to.
+fn shown_area(frame: RECT, monitor: RECT) -> RECT {
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let mut area = frame;
+    if height > width {
+        let on_the_left = frame.left + frame.right < monitor.left + monitor.right;
+        area.left = if on_the_left {
+            monitor.left
+        } else {
+            monitor.right - width
+        };
+        area.right = area.left + width;
+    } else {
+        let at_the_top = frame.top + frame.bottom < monitor.top + monitor.bottom;
+        area.top = if at_the_top {
+            monitor.top
+        } else {
+            monitor.bottom - height
+        };
+        area.bottom = area.top + height;
+    }
+    area
+}
+
+/// Turns what is on a taskbar into positions along it.
+fn describe(mut found: Vec<(RECT, Part)>, frame: RECT, scale: f64) -> Taskbar {
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let vertical = height > width;
+    found.retain(|(r, _)| {
+        r.right > r.left
+            && r.bottom > r.top
+            && r.left < frame.right
+            && r.right > frame.left
+            && r.top < frame.bottom
+            && r.bottom > frame.top
+    });
+    let along = |r: &RECT| {
+        if vertical {
+            (r.top - frame.top, r.bottom - frame.top)
+        } else {
+            (r.left - frame.left, r.right - frame.left)
+        }
+    };
+    let logical = |pixels: i32| f64::from(pixels) / scale;
+    let of = |wanted: &'static [Part]| {
+        found
+            .iter()
+            .filter(move |(_, part)| wanted.contains(part))
+            .map(|(rect, _)| along(rect))
+    };
+    let start_button = of(&[Part::Start]).map(|(start, _)| logical(start)).next();
+    let apps_end = of(&[Part::Start, Part::App]).map(|(_, end)| end).max();
+    let tray = of(&[Part::Tray]).map(|(start, _)| start).min();
+    let occupied = merge(found.iter().map(|(rect, _)| along(rect)).collect());
+    let (length, thickness) = if vertical {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    Taskbar {
+        vertical,
+        length: logical(length),
+        thickness: logical(thickness),
+        occupied: occupied
+            .into_iter()
+            .map(|(start, end)| Interval {
+                start: logical(start),
+                end: logical(end),
+            })
+            .collect(),
+        start_button,
+        apps_end: apps_end.map(logical),
+        tray: tray.map(logical),
+    }
+}
+
+/// What something on the taskbar is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    Start,
+    App,
+    Tray,
+    Other,
+}
+
+fn part(class: &str, id: &str, kind: UIA_CONTROLTYPE_ID) -> Option<Part> {
+    if !is_obstacle(class, id, kind) {
+        None
+    } else if id == "StartButton" {
+        Some(Part::Start)
+    } else if class.starts_with("Taskbar.TaskListButton") {
+        Some(Part::App)
+    } else if class.starts_with("SystemTray.") {
+        Some(Part::Tray)
+    } else {
+        Some(Part::Other)
     }
 }
 
@@ -196,22 +387,14 @@ fn is_obstacle(class: &str, id: &str, kind: UIA_CONTROLTYPE_ID) -> bool {
         .contains(&kind)
 }
 
-/// Joins overlapping rectangles, keeping those that are on the taskbar.
-fn merge(mut rects: Vec<RECT>, bar: RECT) -> Vec<(i32, i32)> {
-    rects.retain(|r| {
-        r.right > r.left
-            && r.bottom > r.top
-            && r.left < bar.right
-            && r.right > bar.left
-            && r.top < bar.bottom
-            && r.bottom > bar.top
-    });
-    rects.sort_by_key(|r| r.left);
+/// Joins overlapping spans.
+fn merge(mut spans: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
+    spans.sort_unstable();
     let mut merged: Vec<(i32, i32)> = Vec::new();
-    for rect in rects {
+    for (start, end) in spans {
         match merged.last_mut() {
-            Some((_, right)) if rect.left <= *right => *right = (*right).max(rect.right),
-            _ => merged.push((rect.left, rect.right)),
+            Some((_, last)) if start <= *last => *last = (*last).max(end),
+            _ => merged.push((start, end)),
         }
     }
     merged
@@ -262,29 +445,71 @@ fn system_color(index: SYS_COLOR_INDEX) -> Color {
 mod tests {
     use super::*;
 
-    fn rect(left: i32, right: i32) -> RECT {
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT {
             left,
-            top: 1140,
+            top,
             right,
-            bottom: 1200,
+            bottom,
         }
     }
 
     #[test]
-    fn merges_and_drops_unusable_rectangles() {
-        let bar = rect(0, 1920);
-        let mut above = rect(100, 200);
-        (above.top, above.bottom) = (1000, 1100);
-        let rects = vec![
-            rect(933, 988),
-            rect(877, 932),
-            rect(980, 1043),
-            rect(5, 5),
-            above,
-            rect(2000, 2100),
+    fn describes_a_horizontal_taskbar() {
+        let frame = rect(-1920, 1020, 0, 1080);
+        let on = |left, right| rect(left, 1020, right, 1080);
+        let found = vec![
+            (on(-97, -10), Part::Tray),
+            (on(-1043, -988), Part::Start),
+            (on(-987, -932), Part::App),
+            (on(-1000, -900), Part::App),
+            (on(-1900, -1800), Part::Other),
+            // Empty, above the taskbar, and on another monitor.
+            (on(-500, -500), Part::Other),
+            (rect(-400, 900, -300, 1000), Part::Other),
+            (on(100, 200), Part::Other),
         ];
-        assert_eq!(merge(rects, bar), [(877, 932), (933, 1043)]);
+        let bar = describe(found, frame, 1.25);
+        assert!(!bar.vertical);
+        assert_eq!((bar.length, bar.thickness), (1536.0, 48.0));
+        let spans: Vec<_> = bar.occupied.iter().map(|i| (i.start, i.end)).collect();
+        assert_eq!(spans, [(16.0, 96.0), (701.6, 816.0), (1458.4, 1528.0)]);
+        assert_eq!(bar.start_button, Some(701.6));
+        assert_eq!(bar.apps_end, Some(816.0));
+        assert_eq!(bar.tray, Some(1458.4));
+    }
+
+    #[test]
+    fn describes_a_taskbar_at_the_side() {
+        let frame = rect(0, 0, 48, 1080);
+        let on = |top, bottom| rect(0, top, 48, bottom);
+        let found = vec![
+            (on(500, 548), Part::Start),
+            (on(548, 592), Part::App),
+            (on(900, 1080), Part::Tray),
+        ];
+        let bar = describe(found, frame, 1.0);
+        assert!(bar.vertical);
+        assert_eq!((bar.length, bar.thickness), (1080.0, 48.0));
+        assert_eq!(bar.occupied.len(), 2);
+        assert_eq!(
+            (bar.start_button, bar.apps_end, bar.tray),
+            (Some(500.0), Some(592.0), Some(900.0))
+        );
+    }
+
+    #[test]
+    fn a_hidden_taskbar_counts_as_shown() {
+        let monitor = rect(0, 0, 1920, 1080);
+        for (hidden, shown) in [
+            (rect(0, 1078, 1920, 1126), rect(0, 1032, 1920, 1080)),
+            (rect(0, -46, 1920, 2), rect(0, 0, 1920, 48)),
+            (rect(-46, 0, 2, 1080), rect(0, 0, 48, 1080)),
+            (rect(1918, 0, 1966, 1080), rect(1872, 0, 1920, 1080)),
+        ] {
+            assert_eq!(shown_area(hidden, monitor), shown);
+            assert_eq!(shown_area(shown, monitor), shown);
+        }
     }
 
     #[test]
@@ -304,6 +529,15 @@ mod tests {
         ));
         assert!(is_obstacle("TextBlock", "VramCapacity", text));
         assert!(!is_obstacle("TextBlock", "", text));
+        assert_eq!(
+            part("ToggleButton", "StartButton", button),
+            Some(Part::Start)
+        );
+        assert_eq!(
+            part("SystemTray.OmniButton", "SystemTrayIcon", text),
+            Some(Part::Tray)
+        );
+        assert_eq!(part("TextBlock", "", text), None);
         assert!(!is_obstacle(
             "Taskbar.TaskbarFrameAutomationPeer",
             "TaskbarFrame",

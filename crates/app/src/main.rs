@@ -8,6 +8,7 @@
 #![windows_subsystem = "windows"]
 
 mod icon;
+mod monitors;
 mod render;
 mod sensors;
 mod settings_window;
@@ -133,8 +134,8 @@ fn print_readings(count: u32) {
             percent(snapshot.vram),
             format::capacity(snapshot.vram, true),
             snapshot.vram.map_or(-1.0, |m| m.used_gib * 1024.0),
-            format::network_rate(snapshot.network.map(|n| n.down), false),
-            format::network_rate(snapshot.network.map(|n| n.up), false),
+            format::network_rate(snapshot.network.map(|n| n.down), false, false),
+            format::network_rate(snapshot.network.map(|n| n.up), false, false),
             snapshot.cpu_temp_provider.name(),
             snapshot.gpu_temp_provider.name(),
             took.as_secs_f64() * 1000.0,

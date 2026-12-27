@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use barometer_core::settings::{Settings, TemperatureSource};
 
 use crate::{icon, sensors, startup, store, widget};
-use pages::Page;
+use pages::{Page, Surroundings};
 use preview::Preview;
 
 const TITLE: &str = "barometer settings";
@@ -110,6 +110,7 @@ struct Window {
     last_source: TemperatureSource,
     starts_with_windows: bool,
     confirm_reset: bool,
+    surroundings: Surroundings,
     lists: Lists,
     incoming_lists: Receiver<Lists>,
     /// What was wrong with the settings file when it was opened.
@@ -143,6 +144,7 @@ impl Window {
             preview,
             last_source: TemperatureSource::Auto,
             confirm_reset: false,
+            surroundings: Surroundings::default(),
             lists: Lists::default(),
             incoming_lists,
             needs_backup: !problems.is_empty(),
@@ -175,6 +177,9 @@ impl Window {
         match store::save(&self.config, &self.settings) {
             Ok(()) => {
                 self.save_error = None;
+                // Drops positions that this change replaced, even if no widget
+                // is running to do so.
+                store::load_positions(&self.config, &self.settings);
                 widget::notify_saved();
             }
             Err(error) => self.save_error = Some(error.to_string()),

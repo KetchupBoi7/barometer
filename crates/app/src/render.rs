@@ -7,12 +7,12 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::*;
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use barometer_core::color::Color;
 use barometer_core::layout::{Layout, Rect, BAR_HEIGHT};
 use barometer_core::settings::LayoutMode;
-use barometer_core::state::{Graph, Scene, Text};
+use barometer_core::state::{Align, Graph, Scene, Text};
 
 const GRAPH_STROKE: f64 = 1.25;
 
@@ -94,6 +94,14 @@ pub struct Renderer {
     surface: Option<Surface>,
 }
 
+/// A tinted box around the widget, for while it is being moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Backdrop {
+    pub color: Color,
+    /// How far it reaches beyond the widget, in physical pixels.
+    pub margin: i32,
+}
+
 /// A text style at one size, for labels (semi-bold) and values (regular).
 pub struct Font {
     label: IDWriteTextFormat,
@@ -162,7 +170,7 @@ impl Renderer {
     }
 
     pub fn font(&self, family: &str, size: f64, mode: LayoutMode) -> Result<Font> {
-        let create = |weight, alignment| unsafe {
+        let create = |weight| unsafe {
             let format = self.dwrite.CreateTextFormat(
                 &HSTRING::from(family),
                 None,
@@ -173,7 +181,6 @@ impl Renderer {
                 w!("en-us"),
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            format.SetTextAlignment(alignment)?;
             let ellipsis = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
             format.SetTrimming(
                 &DWRITE_TRIMMING {
@@ -185,8 +192,8 @@ impl Renderer {
             Result::Ok(format)
         };
         Ok(Font {
-            label: create(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
-            value: create(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
+            label: create(DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            value: create(DWRITE_FONT_WEIGHT_NORMAL)?,
             size: size as f32,
             assumed_line: mode != LayoutMode::CompactOneRow
                 && family.to_lowercase().starts_with("segoe ui variable "),
@@ -218,8 +225,136 @@ impl Renderer {
     }
 
     /// `layout` and `scene` are in physical pixels.
-    pub fn draw(&mut self, layout: &Layout, scene: &Scene, font: &Font) -> Result<&Surface> {
-        let (width, height) = (layout.width as i32, layout.height as i32);
+    pub fn draw(
+        &mut self,
+        layout: &Layout,
+        scene: &Scene,
+        font: &Font,
+        backdrop: Option<Backdrop>,
+    ) -> Result<&Surface> {
+        let margin = backdrop.map_or(0, |backdrop| backdrop.margin);
+        let width = layout.width as i32 + 2 * margin;
+        let height = layout.height as i32 + 2 * margin;
+        self.paint(width, height, |this| unsafe {
+            if let Some(Backdrop { color, .. }) = backdrop {
+                this.fill_box(width, height, layout.scale, color, 0.3, color)?;
+            }
+            this.target
+                .SetTransform(&Matrix3x2::translation(margin as f32, margin as f32));
+            for bar in &scene.bars {
+                let radius = (BAR_HEIGHT / 2.0 * layout.scale) as f32;
+                this.target.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: rect(Rect {
+                            width: bar.rect.width.round(),
+                            ..bar.rect
+                        }),
+                        radiusX: radius,
+                        radiusY: radius,
+                    },
+                    &this.brush(bar.color, bar.opacity)?,
+                );
+            }
+            for graph in &scene.graphs {
+                this.draw_graph(graph, layout.scale)?;
+            }
+            for text in &scene.texts {
+                this.draw_text(text, font)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// A small box with a few lines of text. The first one is emphasised.
+    pub fn draw_note(
+        &mut self,
+        lines: &[&str],
+        family: &str,
+        scale: f64,
+        light: bool,
+    ) -> Result<&Surface> {
+        let font = self.font(family, 12.0 * scale, LayoutMode::Full)?;
+        let sizes: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| self.measure(&font, line, index == 0))
+            .collect();
+        let padding = (10.0 * scale).round();
+        let widest = sizes
+            .iter()
+            .fold(0.0, |widest: f64, size| widest.max(size.0));
+        let line_height = sizes.iter().fold(0.0, |tallest: f64, s| tallest.max(s.1)) * 1.3;
+        let width = (widest + 2.0 * padding).ceil() as i32 + 2;
+        let height = (line_height * lines.len() as f64 + 1.4 * padding).ceil() as i32;
+        let gray = |level| Color::rgb(level, level, level);
+        let (fill, line, text) = if light {
+            (gray(0xF9), gray(0xC8), gray(0x1A))
+        } else {
+            (gray(0x2C), gray(0x55), gray(0xFF))
+        };
+        self.paint(width, height, |this| {
+            this.fill_box(width, height, scale, fill, 1.0, line)?;
+            for (index, words) in lines.iter().enumerate() {
+                let words = Text {
+                    rect: Rect {
+                        x: padding,
+                        y: 0.7 * padding + index as f64 * line_height,
+                        width: f64::from(width) - 2.0 * padding,
+                        height: line_height,
+                    },
+                    text: (*words).to_owned(),
+                    // Values align to the right, and a note reads from the left.
+                    label: index == 0,
+                    align: Align::Start,
+                    color: text,
+                    opacity: if index == 0 { 1.0 } else { 0.8 },
+                };
+                this.draw_text(&words, &font)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn fill_box(
+        &self,
+        width: i32,
+        height: i32,
+        scale: f64,
+        fill: Color,
+        opacity: f64,
+        line: Color,
+    ) -> Result<()> {
+        let radius = (4.0 * scale) as f32;
+        let shape = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: 0.5,
+                top: 0.5,
+                right: width as f32 - 0.5,
+                bottom: height as f32 - 0.5,
+            },
+            radiusX: radius,
+            radiusY: radius,
+        };
+        unsafe {
+            self.target
+                .FillRoundedRectangle(&shape, &self.brush(fill, opacity)?);
+            self.target.DrawRoundedRectangle(
+                &shape,
+                &self.brush(line, 1.0)?,
+                scale.round().max(1.0) as f32,
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    /// Runs `contents` on an empty surface of this size.
+    fn paint(
+        &mut self,
+        width: i32,
+        height: i32,
+        contents: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<&Surface> {
         let surface = match self.surface.take() {
             Some(surface) if (surface.width, surface.height) == (width, height) => surface,
             _ => Surface::new(width, height)?,
@@ -234,27 +369,11 @@ impl Renderer {
             self.target.BindDC(surface.dc, &bounds)?;
             self.target.BeginDraw();
             self.target.Clear(Some(&D2D1_COLOR_F::default()));
-            for bar in &scene.bars {
-                let radius = (BAR_HEIGHT / 2.0 * layout.scale) as f32;
-                self.target.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: rect(Rect {
-                            width: bar.rect.width.round(),
-                            ..bar.rect
-                        }),
-                        radiusX: radius,
-                        radiusY: radius,
-                    },
-                    &self.brush(bar.color, bar.opacity)?,
-                );
-            }
-            for graph in &scene.graphs {
-                self.draw_graph(graph, layout.scale)?;
-            }
-            for text in &scene.texts {
-                self.draw_text(text, font)?;
-            }
+            self.target.SetTransform(&Matrix3x2::identity());
+            // Drawing has to end even after a failure, or it never starts again.
+            let painted = contents(self);
             self.target.EndDraw(None, None)?;
+            painted?;
         }
         Ok(self.surface.insert(surface))
     }
@@ -276,6 +395,12 @@ impl Renderer {
 
     fn draw_text(&self, text: &Text, font: &Font) -> Result<()> {
         let layout = self.text_layout(font, &text.text, text.label, text.rect.width as f32)?;
+        let alignment = match text.align {
+            Align::Start => DWRITE_TEXT_ALIGNMENT_LEADING,
+            Align::End => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+        };
+        unsafe { layout.SetTextAlignment(alignment)? };
         let (_, own_baseline) = font.line(&layout)?;
         let (height, baseline) = font.shown_line(&layout)?;
         let top = text.rect.y as f32 + ((text.rect.height as f32 - height.round()) / 2.0).round();

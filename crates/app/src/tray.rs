@@ -17,10 +17,12 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::{log, settings_window, startup, taskbar};
+use crate::{log, settings_window, startup, taskbar, widget};
 
 const CLASS: PCWSTR = w!("BarometerTray");
 const ICON_EVENT: u32 = WM_APP + 1;
+/// Whether the widget has no room, as the first parameter.
+const NO_ROOM: u32 = WM_APP + 2;
 const RETRY: usize = 1;
 /// The number build.rs gives the program's own icon.
 const ICON_RESOURCE: usize = 1;
@@ -29,6 +31,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 const OPEN_SETTINGS: usize = 1;
 const TOGGLE_STARTUP: usize = 2;
 const EXIT: usize = 3;
+const MOVE: usize = 4;
 
 struct State {
     /// The widget's hidden window. Closing it ends the app.
@@ -37,6 +40,7 @@ struct State {
     instance: HINSTANCE,
     taskbar_created: u32,
     icon: HICON,
+    no_room: bool,
 }
 
 thread_local! {
@@ -61,6 +65,23 @@ impl Tray {
             window: receiver.recv().unwrap_or_default(),
             thread: Some(thread),
         }
+    }
+
+    pub fn link(&self) -> TrayLink {
+        TrayLink(self.window)
+    }
+}
+
+/// Reaches the icon from the widget's thread.
+#[derive(Clone, Copy)]
+pub struct TrayLink(isize);
+
+impl TrayLink {
+    pub fn tell_no_room(self, no_room: bool) {
+        let window = Some(HWND(self.0 as *mut _));
+        let value = WPARAM(usize::from(no_room));
+        // Fails if there is no icon, which leaves nothing to tell.
+        let _ = unsafe { PostMessageW(window, NO_ROOM, value, LPARAM(0)) };
     }
 }
 
@@ -93,6 +114,7 @@ fn run(control: isize, config: PathBuf, started: &mpsc::Sender<isize>) -> Result
             instance,
             taskbar_created,
             icon: HICON::default(),
+            no_room: false,
         }));
         // Top level, because only those hear about a new taskbar.
         let window = CreateWindowExW(
@@ -166,9 +188,7 @@ unsafe fn add_icon(window: HWND) {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = ICON_EVENT;
     data.hIcon = icon.map_or(HICON::default(), |(new, _)| new);
-    for (slot, letter) in data.szTip.iter_mut().zip("barometer".encode_utf16()) {
-        *slot = letter;
-    }
+    set_tip(&mut data);
     // Clears one left over from before, which would make adding fail.
     let _ = Shell_NotifyIconW(NIM_DELETE, &data);
     if Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
@@ -185,6 +205,19 @@ unsafe fn add_icon(window: HWND) {
     }
 }
 
+/// The words shown when the pointer rests on the icon.
+fn set_tip(data: &mut NOTIFYICONDATAW) {
+    let no_room = STATE.with_borrow(|state| state.as_ref().is_some_and(|s| s.no_room));
+    let text = if no_room {
+        "barometer: no room on the taskbar"
+    } else {
+        "barometer"
+    };
+    for (slot, letter) in data.szTip.iter_mut().zip(text.encode_utf16()) {
+        *slot = letter;
+    }
+}
+
 unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         ICON_EVENT => match l.0 as u32 & 0xffff {
@@ -197,6 +230,17 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
             _ => {}
         },
         WM_TIMER | WM_DISPLAYCHANGE => add_icon(window),
+        NO_ROOM => {
+            STATE.with_borrow_mut(|state| {
+                if let Some(state) = state {
+                    state.no_room = w.0 != 0;
+                }
+            });
+            let mut data = describe(window);
+            data.uFlags = NIF_TIP | NIF_SHOWTIP;
+            set_tip(&mut data);
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
         WM_CLOSE => {
             let _ = Shell_NotifyIconW(NIM_DELETE, &describe(window));
             let _ = DestroyWindow(window);
@@ -236,6 +280,7 @@ unsafe fn show_menu(window: HWND, x: i32, y: i32) {
     let check = if starts { MF_CHECKED } else { MF_UNCHECKED };
     let _ = AppendMenuW(menu, MF_STRING, OPEN_SETTINGS, w!("&Settings"));
     let _ = SetMenuDefaultItem(menu, OPEN_SETTINGS as u32, 0);
+    let _ = AppendMenuW(menu, MF_STRING, MOVE, w!("&Move widget"));
     let _ = AppendMenuW(
         menu,
         MF_STRING | check,
@@ -246,6 +291,7 @@ unsafe fn show_menu(window: HWND, x: i32, y: i32) {
     let _ = AppendMenuW(menu, MF_STRING, EXIT, w!("E&xit"));
     // Without this the menu stays open when clicking elsewhere.
     let _ = SetForegroundWindow(window);
+    // Windows turns it around where it would leave the screen.
     let chosen = TrackPopupMenuEx(
         menu,
         (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0,
@@ -258,16 +304,19 @@ unsafe fn show_menu(window: HWND, x: i32, y: i32) {
     let _ = DestroyMenu(menu);
     match chosen.0 as usize {
         OPEN_SETTINGS => open_settings(),
+        MOVE => tell_widget(widget::START_MOVING),
         TOGGLE_STARTUP => {
             if let Err(error) = startup::set(&config, !starts) {
                 log!("could not change startup: {error}");
             }
         }
-        EXIT => {
-            let control = STATE.with_borrow(|s| s.as_ref().map_or(0, |s| s.control));
-            let control = HWND(control as *mut _);
-            let _ = PostMessageW(Some(control), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
+        EXIT => tell_widget(WM_CLOSE),
         _ => {}
     }
+}
+
+unsafe fn tell_widget(message: u32) {
+    let control = STATE.with_borrow(|s| s.as_ref().map_or(0, |s| s.control));
+    let control = HWND(control as *mut _);
+    let _ = PostMessageW(Some(control), message, WPARAM(0), LPARAM(0));
 }

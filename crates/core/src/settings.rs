@@ -1,4 +1,5 @@
-//! User settings. Keys, defaults and limits match the original mod.
+//! User settings. Keys, defaults and limits match the original mod, which
+//! doesn't have `place`.
 //!
 //! The mod's `reserveSpace` and `reserveGap` are missing on purpose: they move
 //! the Start button, which is only possible from inside Explorer.
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::alert::Threshold;
 use crate::color::Color;
 use crate::limits::{self, limit};
+use crate::placement::Spot;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +19,29 @@ pub enum LayoutMode {
     NoGraphs,
     CompactTwoRows,
     CompactOneRow,
+}
+
+/// Where the widget goes unless it was moved by hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Place {
+    /// As far along the taskbar as `leftOffset` says. This is what the mod does.
+    #[default]
+    Offset,
+    BeforeStart,
+    AfterApps,
+    BesideTray,
+}
+
+impl Place {
+    pub fn spot(self, left_offset: i32) -> Spot {
+        match self {
+            Self::Offset => Spot::Offset(f64::from(left_offset)),
+            Self::BeforeStart => Spot::BeforeStart,
+            Self::AfterApps => Spot::AfterApps,
+            Self::BesideTray => Spot::BesideTray,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +88,7 @@ pub struct Settings {
     pub preferred_layout: LayoutMode,
     pub show_cpu_graph: bool,
     pub show_gpu_graph: bool,
+    pub place: Place,
     pub left_offset: i32,
     pub monitor: i32,
     pub all_monitors: bool,
@@ -101,6 +127,7 @@ impl Default for Settings {
             preferred_layout: LayoutMode::Full,
             show_cpu_graph: true,
             show_gpu_graph: true,
+            place: Place::Offset,
             left_offset: 10,
             monitor: 1,
             all_monitors: false,
@@ -306,7 +333,9 @@ mod tests {
             "gpuTempSensor",
         ];
         assert_eq!(expected.len(), 33);
-        assert_eq!(table.len(), expected.len());
+        // And place, which is barometer's own.
+        assert_eq!(table.len(), expected.len() + 1);
+        assert!(table.contains_key("place"));
         for key in expected {
             assert!(table.contains_key(key), "{key}");
         }
@@ -321,11 +350,13 @@ mod tests {
             gpuMemoryMode = "shared"
             temperatureSource = "hwinfoAuto"
             windowsThermalZoneAggregation = "hottest"
+            place = "besideTray"
             "#,
         );
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(settings.preferred_layout, LayoutMode::CompactTwoRows);
         assert!(settings.network_bits());
+        assert_eq!(settings.place, Place::BesideTray);
         assert_eq!(settings.gpu_memory_mode, GpuMemoryMode::Shared);
         assert_eq!(settings.temperature_source, TemperatureSource::HwinfoAuto);
     }

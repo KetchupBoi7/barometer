@@ -21,6 +21,13 @@ pub const BAR_HEIGHT: f64 = 1.25;
 /// Text in memory rows sits this much higher in measured layouts.
 const BAR_CLEARANCE: f64 = 2.25;
 
+/// Space at both sides of a column, on narrow and on wide taskbars.
+const COLUMN_PADDING: [f64; 2] = [4.0, 10.0];
+/// Taskbars at the side that show the names of windows are wider than this.
+const WIDE_COLUMN: f64 = 100.0;
+/// Between the readings of a column.
+const BLOCK_GAP: f64 = 7.0;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f64,
@@ -44,6 +51,9 @@ pub struct FontMetrics {
     pub text_height: f64,
     pub net_label: f64,
     pub net_value: f64,
+    /// The same without the total and the unit, for narrow columns.
+    pub short_capacity: f64,
+    pub short_rate: f64,
 }
 
 /// The capacity text to reserve room for, for example `23.7/24G`.
@@ -101,26 +111,41 @@ impl FontMetrics {
                 .chain([format::NO_CAPACITY.into()])
                 .fold(0.0, |widest: f64, text| widest.max(width(&text, false)));
         }
+        let mut short_capacity = width(format::NO_USED, false);
+        for budget in [&budgets.ram, &budgets.vram] {
+            let used = budget.split('/').next().unwrap_or_default();
+            for digit in '0'..='9' {
+                let text = used.replace(|c: char| c.is_ascii_digit(), &digit.to_string());
+                short_capacity = short_capacity.max(width(&format!("{text}G"), false));
+            }
+        }
         let net_label = width("\u{2193}", true).max(width("\u{2191}", true));
         let units = if network_bits {
             format::BIT_UNITS
         } else {
             format::BYTE_UNITS
         };
-        let mut net_value = width("--", false);
-        for unit in units {
-            for d in '0'..='9' {
-                net_value = net_value
-                    .max(width(&format!("{d}{d}{d}{unit}"), false))
-                    .max(width(&format!("{d}.{d}{unit}"), false));
+        let mut widest_rate = |units: [&str; 3]| {
+            let mut widest = width("--", false);
+            for unit in units {
+                for d in '0'..='9' {
+                    widest = widest
+                        .max(width(&format!("{d}{d}{d}{unit}"), false))
+                        .max(width(&format!("{d}.{d}{unit}"), false));
+                }
             }
-        }
+            widest
+        };
+        let net_value = widest_rate(units);
+        let short_rate = widest_rate(format::SHORT_UNITS);
         Self {
             widths,
             text_height,
             net_label,
             // Separates the arrow from the widest value.
             net_value: net_value + 4.0,
+            short_capacity,
+            short_rate,
         }
     }
 }
@@ -144,6 +169,11 @@ pub struct Layout {
     /// Download arrow and rate, then upload arrow and rate.
     pub net_cells: Option<[Rect; 4]>,
     pub shows_temperatures: bool,
+    /// One reading below the other, for a taskbar at the side of the screen.
+    column: bool,
+    pub centered: bool,
+    pub short_capacity: bool,
+    pub short_rates: bool,
 }
 
 impl Layout {
@@ -393,15 +423,216 @@ impl Layout {
             bars,
             net_cells,
             shows_temperatures,
+            column: false,
+            centered: false,
+            short_capacity: false,
+            short_rates: false,
         }
     }
 
+    /// For a taskbar at the side of the screen. `None` if it is too narrow for
+    /// the text. The mod has nothing like it.
+    ///
+    /// Each reading takes one line where that fits, or up to three: its name,
+    /// the percentage, and the temperature or capacity.
+    pub fn column(
+        settings: &Settings,
+        font: &FontMetrics,
+        mode: LayoutMode,
+        thickness: f64,
+    ) -> Option<Self> {
+        let full = mode == LayoutMode::Full;
+        let shows_details = full || mode == LayoutMode::NoGraphs;
+        let shows_temperatures = settings.shows_temperatures();
+        let padding = COLUMN_PADDING[usize::from(thickness >= WIDE_COLUMN)];
+        let inner = thickness - 2.0 * padding;
+        let line = font.text_height;
+
+        let label = GROUPS
+            .map(|g| font.widths[g])
+            .into_iter()
+            .fold(0.0, f64::max);
+        let percent = font.widths[CPU + 1];
+        let temperature = if shows_temperatures {
+            font.widths[CPU + 2]
+        } else {
+            0.0
+        };
+        let both = font.widths[RAM + 2].max(font.widths[VRAM + 2]);
+        let short_capacity = both > inner;
+        let capacity = match (shows_details, short_capacity) {
+            (false, _) => 0.0,
+            (true, false) => both,
+            (true, true) => font.short_capacity,
+        };
+        let detail = temperature.max(capacity);
+        if label.max(percent).max(detail) > inner {
+            return None;
+        }
+        let one_line = label + percent + detail <= inner;
+        let centered = label + percent > inner;
+
+        let mut cells = [Rect::default(); 12];
+        let mut graphs = [None; 2];
+        let mut bars = [None; 2];
+        let mut y = 0.0;
+        let right = padding + inner;
+        let cell = |x: f64, y: f64, width: f64| Rect {
+            x,
+            y,
+            width,
+            height: line,
+        };
+        for (index, first) in GROUPS.into_iter().enumerate() {
+            let is_memory = index >= 2;
+            let detail = if is_memory { capacity } else { temperature };
+            if one_line {
+                cells[first] = cell(padding, y, label);
+                cells[first + 1] = cell(padding + label, y, percent);
+                cells[first + 2] = cell(right - detail, y, detail);
+            } else {
+                if centered {
+                    cells[first] = cell(padding, y, inner);
+                    y += line;
+                    cells[first + 1] = cell(padding, y, inner);
+                } else {
+                    cells[first] = cell(padding, y, inner - percent);
+                    cells[first + 1] = cell(right - percent, y, percent);
+                }
+                if detail > 0.0 {
+                    y += line;
+                    cells[first + 2] = cell(padding, y, inner);
+                }
+            }
+            y += line;
+            let graph_visible = [settings.show_cpu_graph, settings.show_gpu_graph];
+            if !is_memory && full && graph_visible[index] {
+                graphs[index] = Some(Rect {
+                    x: padding,
+                    y: y + 1.0,
+                    width: inner,
+                    height: GRAPH_HEIGHT,
+                });
+                y += GRAPH_HEIGHT + 2.0;
+            }
+            if is_memory && shows_details {
+                bars[index - 2] = Some(Rect {
+                    x: padding,
+                    y: y + 1.0,
+                    width: inner,
+                    height: BAR_HEIGHT,
+                });
+                y += BAR_HEIGHT + 1.0;
+            }
+            y += BLOCK_GAP;
+        }
+
+        let short_rates = font.net_label + font.net_value > inner;
+        let net_cells = if settings.show_network {
+            let rate = if short_rates {
+                font.short_rate
+            } else {
+                font.net_value
+            };
+            let beside = font.net_label + rate <= inner;
+            if rate > inner {
+                return None;
+            }
+            let mut net_cells = [Rect::default(); 4];
+            for pair in net_cells.as_chunks_mut::<2>().0 {
+                if beside {
+                    *pair = [
+                        cell(padding, y, font.net_label),
+                        cell(padding + font.net_label, y, inner - font.net_label),
+                    ];
+                } else {
+                    *pair = [cell(padding, y, inner), cell(padding, y + line, inner)];
+                    y += line;
+                }
+                y += line;
+            }
+            y += BLOCK_GAP;
+            Some(net_cells)
+        } else {
+            None
+        };
+
+        Some(Self {
+            mode,
+            fixed: false,
+            width: thickness,
+            height: y - BLOCK_GAP,
+            row_height: line,
+            row_gap: 0.0,
+            scale: 1.0,
+            cells,
+            graphs,
+            bars,
+            net_cells,
+            shows_temperatures,
+            column: true,
+            centered,
+            short_capacity,
+            short_rates,
+        })
+    }
+
+    /// Size along the taskbar and across it.
+    pub fn extent(&self, vertical: bool) -> (f64, f64) {
+        if vertical {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        }
+    }
+
+    /// Each cell on its own: nothing has to line up with the mod's here.
+    fn column_to_pixels(&self, scale: f64) -> Self {
+        let px = |value: f64| (value * scale).round();
+        let whole = |rect: Rect| {
+            let (x, y) = (px(rect.x), px(rect.y));
+            Rect {
+                x,
+                y,
+                width: px(rect.x + rect.width) - x,
+                height: px(rect.y + rect.height) - y,
+            }
+        };
+        let mut result = self.clone();
+        result.scale = scale;
+        result.width = px(self.width);
+        result.height = px(self.height);
+        result.cells = self.cells.map(whole);
+        result.net_cells = self.net_cells.map(|cells| cells.map(whole));
+        result.bars = self.bars.map(|bar| {
+            bar.map(|bar| Rect {
+                height: px(BAR_HEIGHT).max(1.0),
+                ..whole(bar)
+            })
+        });
+        result.graphs = self.graphs.map(|graph| {
+            graph.map(|graph| Rect {
+                x: px(graph.x),
+                y: px(graph.y),
+                width: graph.width * scale,
+                height: graph.height * scale,
+            })
+        });
+        // Rounding must not push the last bar over the edge.
+        for bar in result.bars.iter().flatten() {
+            result.height = result.height.max(bar.y + bar.height);
+        }
+        result
+    }
     /// Converts to physical pixels, relative to the widget's top left.
     ///
     /// Windows' own taskbar rounds each group's start and every column's width
     /// to whole pixels. Rounding the final positions instead would leave some
     /// text a pixel or two away from where the mod draws it.
     pub fn to_pixels(&self, scale: f64) -> Self {
+        if self.column {
+            return self.column_to_pixels(scale);
+        }
         let px = |value: f64| (value * scale).round();
         let (row_height, row_gap) = (px(self.row_height), px(self.row_gap));
         let row = |y: f64| {
@@ -669,5 +900,64 @@ pub(crate) mod tests {
         assert_eq!(Layout::measured(&settings, &font, mode, 32.0).height, 32.0);
         // Never lower than the text itself.
         assert_eq!(Layout::measured(&settings, &font, mode, 20.0).height, 30.0);
+    }
+
+    #[test]
+    fn columns_stay_inside_and_never_overlap() {
+        for show_network in [false, true] {
+            for thickness in [48.0, 60.0, 90.0, 156.0, 240.0] {
+                for mode in [
+                    LayoutMode::Full,
+                    LayoutMode::NoGraphs,
+                    LayoutMode::CompactTwoRows,
+                ] {
+                    let settings = Settings {
+                        show_network,
+                        ..Settings::default()
+                    };
+                    let layout =
+                        Layout::column(&settings, &font(&settings), mode, thickness).unwrap();
+                    for scale in [1.0, 1.25, 1.5] {
+                        let layout = layout.to_pixels(scale);
+                        let rects: Vec<Rect> = layout
+                            .cells
+                            .iter()
+                            .chain(layout.graphs.iter().flatten())
+                            .chain(layout.bars.iter().flatten())
+                            .chain(layout.net_cells.iter().flatten())
+                            .filter(|rect| rect.width > 0.0)
+                            .copied()
+                            .collect();
+                        for (index, a) in rects.iter().enumerate() {
+                            assert!(a.x > 0.0 && a.y >= 0.0, "{a:?}");
+                            assert!(right(*a) < layout.width, "{thickness} {mode:?} {a:?}");
+                            assert!(a.y + a.height <= layout.height, "{a:?}");
+                            for b in &rects[index + 1..] {
+                                let apart = right(*a) <= b.x
+                                    || right(*b) <= a.x
+                                    || a.y + a.height <= b.y
+                                    || b.y + b.height <= a.y;
+                                assert!(apart, "{thickness} {mode:?}: {a:?} {b:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn columns_use_the_width_they_get() {
+        let settings = Settings::default();
+        let font = font(&settings);
+        let column = |thickness| Layout::column(&settings, &font, LayoutMode::Full, thickness);
+        let narrow = column(48.0).unwrap();
+        assert!(narrow.centered && narrow.short_capacity);
+        assert!(narrow.cells[CPU + 1].y > narrow.cells[CPU].y);
+        let labelled = column(156.0).unwrap();
+        assert!(!labelled.centered && !labelled.short_capacity);
+        assert_eq!(labelled.cells[CPU + 2].y, labelled.cells[CPU].y);
+        assert!(labelled.height < narrow.height);
+        assert_eq!(column(20.0), None);
     }
 }

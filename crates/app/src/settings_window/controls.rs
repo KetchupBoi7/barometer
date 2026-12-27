@@ -8,7 +8,9 @@ use eframe::egui::epaint::Hsva;
 use eframe::egui::*;
 
 use barometer_core::color::Color;
+use barometer_core::hotkey::Hotkey;
 use barometer_core::limits::AlertLimits;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LWIN, VK_RWIN};
 
 use super::look;
 
@@ -382,6 +384,88 @@ fn text_box(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Response
         .align(Align2::LEFT_CENTER)
         .margin(Margin::symmetric(10, 4));
     typing(ui, |ui| ui.add_sized(vec2(width, 32.0), text))
+}
+
+/// A key combination, set by pressing it.
+pub fn hotkey(ui: &mut Ui, title: &str, description: &str, value: &mut String) {
+    let id = ui.make_persistent_id(title);
+    let mut listening = ui.data(|data| data.get_temp(id)).unwrap_or(false);
+    let prompt = "Hold Ctrl, Alt, Shift or Win and press a letter, digit or function key. Esc \
+                  cancels.";
+    let description = if listening { prompt } else { description };
+    row(ui, title, description, CONTROL_WIDTH, |ui| {
+        if !value.is_empty() && !listening {
+            let symbol = Button::new(RichText::new("\u{E711}").font(look::icon(12.0)));
+            let clear = ui.add_sized(vec2(32.0, 32.0), symbol);
+            if named(clear, "Remove", title).clicked() {
+                value.clear();
+            }
+        }
+        let shown = match (listening, value.is_empty()) {
+            (true, _) => "Press the keys\u{2026}",
+            (false, true) => "Not set",
+            (false, false) => value.as_str(),
+        };
+        let button = ui.add(Button::new(shown).min_size(vec2(150.0, 32.0)));
+        let button = button.accessible_name(format!("{title}: {shown}"));
+        if listening {
+            button.request_focus();
+            // Tab and the arrow keys would otherwise go to another control.
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    button.id,
+                    EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                );
+            });
+            if let Some(pressed) = pressed_keys(ui) {
+                listening = false;
+                if let Some(hotkey) = pressed {
+                    *value = hotkey.to_string();
+                }
+            } else if button.clicked_elsewhere() || !ui.input(|input| input.focused) {
+                listening = false;
+            }
+        } else if button.clicked() {
+            listening = true;
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(id, listening));
+}
+
+/// Waits for a usable combination. `Some(None)` means that Esc was pressed.
+fn pressed_keys(ui: &Ui) -> Option<Option<Hotkey>> {
+    ui.input(|input| {
+        input.events.iter().find_map(|event| {
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                return None;
+            };
+            if *key == Key::Escape {
+                return Some(None);
+            }
+            let mut hotkey = Hotkey::parse(key.name()).ok()??;
+            hotkey.ctrl = modifiers.ctrl;
+            hotkey.alt = modifiers.alt;
+            hotkey.shift = modifiers.shift;
+            // The window library doesn't report this one.
+            hotkey.win = [VK_LWIN, VK_RWIN]
+                .iter()
+                .any(|key| unsafe { GetKeyState(i32::from(key.0)) } < 0);
+            // A plain letter would no longer be possible to type anywhere.
+            let function_key = key.name().len() > 1;
+            (function_key || hotkey.ctrl || hotkey.alt || hotkey.win).then_some(Some(hotkey))
+        })
+    })
 }
 
 /// `system` is shown while no colour is set, for colours that may be empty.
