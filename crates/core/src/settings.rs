@@ -5,7 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::alert::Threshold;
 use crate::color::Color;
+use crate::limits::{self, limit};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,21 +170,19 @@ impl Settings {
 
     /// Applies the mod's limits. Returns a note for each colour it replaced.
     pub fn sanitize(&mut self) -> Vec<String> {
-        self.width = self.width.clamp(330, 800);
-        self.left_offset = self.left_offset.max(0);
-        self.monitor = self.monitor.clamp(1, 32);
-        self.update_interval = self.update_interval.clamp(1, 10);
-        self.history_seconds = self.history_seconds.clamp(15, 180);
-        self.font_size = self.font_size.clamp(9, 13);
-        self.text_opacity = self.text_opacity.clamp(0, 100);
-        self.cpu_warning_temp = self.cpu_warning_temp.clamp(40, 95);
-        self.cpu_critical_temp = self.cpu_critical_temp.clamp(self.cpu_warning_temp + 1, 105);
-        self.gpu_warning_temp = self.gpu_warning_temp.clamp(40, 105);
-        self.gpu_critical_temp = self.gpu_critical_temp.clamp(self.gpu_warning_temp + 1, 115);
-        self.memory_warning_percent = self.memory_warning_percent.clamp(50, 98);
-        self.memory_critical_percent = self
-            .memory_critical_percent
-            .clamp(self.memory_warning_percent + 1, 100);
+        limit(&mut self.width, limits::WIDTH);
+        limit(&mut self.left_offset, limits::LEFT_OFFSET);
+        limit(&mut self.monitor, limits::MONITOR);
+        limit(&mut self.update_interval, limits::UPDATE_INTERVAL);
+        limit(&mut self.history_seconds, limits::HISTORY_SECONDS);
+        limit(&mut self.font_size, limits::FONT_SIZE);
+        limit(&mut self.text_opacity, limits::TEXT_OPACITY);
+        limits::CPU_TEMPERATURE.apply(&mut self.cpu_warning_temp, &mut self.cpu_critical_temp);
+        limits::GPU_TEMPERATURE.apply(&mut self.gpu_warning_temp, &mut self.gpu_critical_temp);
+        limits::MEMORY_USE.apply(
+            &mut self.memory_warning_percent,
+            &mut self.memory_critical_percent,
+        );
 
         let defaults = Self::default();
         if self.font_family.is_empty() {
@@ -210,6 +210,28 @@ impl Settings {
         problems
     }
 
+    pub fn cpu_alert(&self) -> Threshold {
+        Threshold {
+            warning: self.cpu_warning_temp,
+            critical: self.cpu_critical_temp,
+        }
+    }
+
+    pub fn gpu_alert(&self) -> Threshold {
+        Threshold {
+            warning: self.gpu_warning_temp,
+            critical: self.gpu_critical_temp,
+        }
+    }
+
+    /// For both RAM and VRAM.
+    pub fn memory_alert(&self) -> Threshold {
+        Threshold {
+            warning: self.memory_warning_percent,
+            critical: self.memory_critical_percent,
+        }
+    }
+
     pub fn shows_temperatures(&self) -> bool {
         self.temperature_source != TemperatureSource::Disabled
     }
@@ -231,6 +253,13 @@ impl Settings {
             )
         };
         needs(self) == needs(other)
+    }
+
+    /// Whether graph samples taken with one still fit the other.
+    pub fn same_history(&self, other: &Self) -> bool {
+        self.update_interval == other.update_interval
+            && self.history_seconds == other.history_seconds
+            && self.gpu_adapter == other.gpu_adapter
     }
 }
 

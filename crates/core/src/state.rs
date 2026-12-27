@@ -112,6 +112,11 @@ impl WidgetState {
         self.gpu_history.clear();
     }
 
+    /// The readings on display, unless they expired.
+    pub fn latest(&self) -> Option<&Snapshot> {
+        self.latest.as_ref()
+    }
+
     pub fn budgets(&self) -> &CapacityBudgets {
         &self.budgets
     }
@@ -121,15 +126,10 @@ impl WidgetState {
         let gpu = snapshot.and_then(|x| x.gpu_temp);
         let ram = snapshot.and_then(|x| x.ram).map(|m| m.percent);
         let vram = snapshot.and_then(|x| x.vram).map(|m| m.percent);
-        let memory = (s.memory_warning_percent, s.memory_critical_percent);
-        self.cpu_alert = self
-            .cpu_alert
-            .next(cpu, s.cpu_warning_temp, s.cpu_critical_temp);
-        self.gpu_alert = self
-            .gpu_alert
-            .next(gpu, s.gpu_warning_temp, s.gpu_critical_temp);
-        self.ram_alert = self.ram_alert.next(ram, memory.0, memory.1);
-        self.vram_alert = self.vram_alert.next(vram, memory.0, memory.1);
+        self.cpu_alert = self.cpu_alert.next(cpu, s.cpu_alert());
+        self.gpu_alert = self.gpu_alert.next(gpu, s.gpu_alert());
+        self.ram_alert = self.ram_alert.next(ram, s.memory_alert());
+        self.vram_alert = self.vram_alert.next(vram, s.memory_alert());
     }
 
     pub fn scene(

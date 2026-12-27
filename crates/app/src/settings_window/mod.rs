@@ -6,6 +6,7 @@
 mod controls;
 mod look;
 mod pages;
+mod preview;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,10 +20,11 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use barometer_core::settings::Settings;
+use barometer_core::settings::{Settings, TemperatureSource};
 
 use crate::{icon, sensors, startup, store, widget};
 use pages::Page;
+use preview::Preview;
 
 const TITLE: &str = "barometer settings";
 /// Holding a slider changes a value many times a second.
@@ -70,7 +72,7 @@ pub fn run(config: PathBuf) -> Result<(), String> {
         viewport: ViewportBuilder::default()
             .with_title(TITLE)
             .with_inner_size([940.0, 680.0])
-            .with_min_inner_size([640.0, 400.0])
+            .with_min_inner_size([680.0, 400.0])
             .with_icon(IconData {
                 rgba: icon::rgba(ICON_SIZE),
                 width: ICON_SIZE,
@@ -103,6 +105,9 @@ struct Window {
     config: PathBuf,
     settings: Settings,
     page: Page,
+    preview: Preview,
+    /// What to go back to when temperatures are shown again.
+    last_source: TemperatureSource,
     starts_with_windows: bool,
     confirm_reset: bool,
     lists: Lists,
@@ -121,6 +126,7 @@ impl Window {
     fn new(config: PathBuf, ctx: &Context) -> Self {
         let (settings, problems) = store::load(&config);
         let (sender, incoming_lists) = mpsc::channel();
+        let preview = Preview::new(&settings, ctx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let _ = sender.send(Lists {
@@ -133,7 +139,9 @@ impl Window {
             starts_with_windows: startup::enabled(&config),
             config,
             settings,
-            page: Page::General,
+            page: Page::Content,
+            preview,
+            last_source: TemperatureSource::Auto,
             confirm_reset: false,
             lists: Lists::default(),
             incoming_lists,
@@ -150,6 +158,7 @@ impl Window {
         if self.unsaved_since.take().is_none() {
             return;
         }
+        self.preview.follow(&self.settings);
         if std::mem::take(&mut self.needs_backup) {
             match store::back_up(&self.config) {
                 Ok(copy) => {

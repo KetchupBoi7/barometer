@@ -1,4 +1,5 @@
-//! Setting cards: a title and explanation on the left, a control on the right.
+//! Cards of settings. Each is a row: a title and explanation on the left, a
+//! control on the right.
 
 use std::ops::RangeInclusive;
 
@@ -7,61 +8,156 @@ use eframe::egui::epaint::Hsva;
 use eframe::egui::*;
 
 use barometer_core::color::Color;
+use barometer_core::limits::AlertLimits;
 
 use super::look;
 
-const CONTROL_WIDTH: f32 = 230.0;
+pub const CONTROL_WIDTH: f32 = 230.0;
 
-pub fn card(ui: &mut Ui, title: &str, description: &str, control: impl FnOnce(&mut Ui)) {
+/// Room for a warning and a critical level next to each other.
+const LEVELS_WIDTH: f32 = 262.0;
+const ROW_PADDING: f32 = 13.0;
+
+/// A box around settings that belong together.
+pub fn card(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
     let visuals = ui.visuals();
     Frame::new()
         .fill(visuals.faint_bg_color)
         .stroke(visuals.window_stroke)
         .corner_radius(4)
-        .inner_margin(Margin::symmetric(16, 13))
+        .inner_margin(Margin::symmetric(16, 0))
         .show(ui, |ui| {
-            let full = ui.available_width();
-            ui.set_width(full);
-            let text_width = (full - CONTROL_WIDTH - 16.0).max(120.0);
-            let lay_out = |text: &str, style: TextStyle, color: Color32| {
-                let font = style.resolve(ui.style());
-                ui.painter()
-                    .layout(text.to_owned(), font, color, text_width)
-            };
-            let visuals = ui.visuals();
-            let title = lay_out(title, TextStyle::Body, visuals.text_color());
-            let details = lay_out(description, TextStyle::Small, visuals.weak_text_color());
-            let details_height = if description.is_empty() {
-                0.0
-            } else {
-                details.size().y + 2.0
-            };
-            let text_height = title.size().y + details_height;
-            let size = vec2(full, text_height.max(32.0));
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-
-            // Both sides are centred, whichever of them is taller.
-            let top = rect.top() + (size.y - text_height) / 2.0;
-            let mut texts = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(
-                pos2(rect.left(), top),
-                vec2(text_width, text_height),
-            )));
-            texts.spacing_mut().item_spacing.y = 2.0;
-            texts.label(title);
-            if !description.is_empty() {
-                texts.label(details);
-            }
-            ui.scope_builder(
-                UiBuilder::new()
-                    .max_rect(rect.with_min_x(rect.right() - CONTROL_WIDTH))
-                    .layout(Layout::right_to_left(Align::Center)),
-                control,
-            );
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            rows(ui);
         });
 }
 
+/// One setting. Lines separate it from the others in its card.
+pub fn row(
+    ui: &mut Ui,
+    title: &str,
+    description: &str,
+    control_width: f32,
+    control: impl FnOnce(&mut Ui),
+) -> Rect {
+    let full = ui.available_width();
+    let text_width = (full - control_width - 16.0).max(120.0);
+    let lay_out = |text: &str, style: TextStyle, color: Color32| {
+        let font = style.resolve(ui.style());
+        ui.painter()
+            .layout(text.to_owned(), font, color, text_width)
+    };
+    let visuals = ui.visuals();
+    let line = visuals.widgets.noninteractive.bg_stroke;
+    let title = lay_out(title, TextStyle::Body, visuals.text_color());
+    let details = lay_out(description, TextStyle::Small, visuals.weak_text_color());
+    let details_height = if description.is_empty() {
+        0.0
+    } else {
+        details.size().y + 2.0
+    };
+    let text_height = title.size().y + details_height;
+    let first = ui.min_rect().height() < 1.0;
+    let height = text_height.max(32.0) + 2.0 * ROW_PADDING;
+    let (outer, _) = ui.allocate_exact_size(vec2(full, height), Sense::hover());
+    if !first {
+        ui.painter()
+            .hline(outer.x_range().expand(16.0), outer.top(), line);
+    }
+
+    // Both sides are centred, whichever of them is taller.
+    let top = outer.center().y - text_height / 2.0;
+    let mut texts = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(
+        pos2(outer.left(), top),
+        vec2(text_width, text_height),
+    )));
+    texts.spacing_mut().item_spacing.y = 2.0;
+    texts.label(title);
+    if !description.is_empty() {
+        texts.label(details);
+    }
+    let area = outer
+        .shrink2(vec2(0.0, ROW_PADDING))
+        .with_min_x(outer.right() - control_width);
+    let mut controls = ui.new_child(
+        UiBuilder::new()
+            .max_rect(area)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    controls.spacing_mut().item_spacing.y = 4.0;
+    control(&mut controls);
+    outer
+}
+
+/// Rows that few people need, folded away until asked for.
+pub fn folded(ui: &mut Ui, title: &str, description: &str, rows: impl FnOnce(&mut Ui)) {
+    let id = ui.make_persistent_id(title);
+    let mut open = ui.data(|data| data.get_temp(id)).unwrap_or(false);
+    let header = row(ui, title, description, 32.0, |_| {});
+    let area = header.expand2(vec2(16.0, 0.0));
+    let response = ui.interact(area, id, Sense::click());
+    if response.clicked() {
+        open = !open;
+        ui.data_mut(|data| data.insert_temp(id, open));
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, title));
+    let color = if response.hovered() {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    ui.painter().text(
+        header.right_center() - vec2(6.0, 0.0),
+        Align2::RIGHT_CENTER,
+        if open { "\u{E70E}" } else { "\u{E70D}" },
+        look::icon(12.0),
+        color,
+    );
+    if response
+        .focused_via()
+        .is_some_and(|via| via != FocusDirection::None)
+    {
+        ui.painter().rect_stroke(
+            area.shrink(2.0),
+            4.0,
+            Stroke::new(2.0, ui.visuals().text_color()),
+            StrokeKind::Inside,
+        );
+    }
+    if open {
+        rows(ui);
+    }
+}
+
+/// A sentence between the cards, for what is missing and why.
+pub fn hint(ui: &mut Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).small().weak());
+}
+
+/// A warning and a critical level for one kind of reading.
+pub fn levels(
+    ui: &mut Ui,
+    title: &str,
+    description: &str,
+    limits: &AlertLimits,
+    warning: &mut i32,
+    critical: &mut i32,
+    unit: &str,
+) {
+    row(ui, title, description, LEVELS_WIDTH, |ui| {
+        let range = limits.critical(*warning);
+        value_box(ui, 68.0, critical, range, unit).accessible_name(format!("{title}, critical"));
+        ui.label("Critical");
+        ui.add_space(8.0);
+        value_box(ui, 68.0, warning, limits.warning.clone(), unit)
+            .accessible_name(format!("{title}, warning"));
+        ui.label("Warn");
+    });
+}
 pub fn toggle(ui: &mut Ui, title: &str, description: &str, on: &mut bool) {
-    card(ui, title, description, |ui| {
+    row(ui, title, description, CONTROL_WIDTH, |ui| {
         let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 20.0), Sense::click());
         if response.clicked() {
             *on = !*on;
@@ -115,7 +211,7 @@ pub fn number(
     range: RangeInclusive<i32>,
     unit: &str,
 ) {
-    card(ui, title, description, |ui| {
+    row(ui, title, description, CONTROL_WIDTH, |ui| {
         let symbol = |text: &str| Button::new(RichText::new(text).font(look::icon(12.0)));
         let size = vec2(32.0, 32.0);
         let more = ui
@@ -177,7 +273,7 @@ pub fn slider(
     range: RangeInclusive<i32>,
     unit: &str,
 ) {
-    card(ui, title, description, |ui| {
+    row(ui, title, description, CONTROL_WIDTH, |ui| {
         // Added from right to left, so the box comes before the slider.
         value_box(ui, 68.0, value, range.clone(), unit)
             .accessible_name(format!("{title}, exact value"));
@@ -254,7 +350,7 @@ fn drop_down(
     shown: &str,
     contents: impl FnOnce(&mut Ui),
 ) {
-    card(ui, title, description, |ui| {
+    row(ui, title, description, CONTROL_WIDTH, |ui| {
         ComboBox::from_id_salt(title)
             .width(CONTROL_WIDTH)
             .selected_text(shown)
@@ -275,7 +371,7 @@ fn drop_down(
 }
 
 pub fn text(ui: &mut Ui, title: &str, description: &str, value: &mut String, hint: &str) {
-    card(ui, title, description, |ui| {
+    row(ui, title, description, CONTROL_WIDTH, |ui| {
         text_box(ui, value, hint, CONTROL_WIDTH).accessible_name(title);
     });
 }
@@ -304,7 +400,7 @@ pub fn color(
         .unwrap_or_else(|| value.clone());
     let problem = "Not a color. Use #RRGGBB or #AARRGGBB.";
     let description = if valid(&typed) { description } else { problem };
-    card(ui, title, description, |ui| {
+    row(ui, title, description, CONTROL_WIDTH, |ui| {
         let current = Color::parse(value).unwrap_or(Color::rgb(0xFF, 0xFF, 0xFF));
         let bytes = [current.r, current.g, current.b, current.a];
         // Grey has no hue. Remembering it keeps the picker from jumping.

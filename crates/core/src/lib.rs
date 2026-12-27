@@ -8,6 +8,7 @@ pub mod format;
 pub mod history;
 pub mod hwinfo;
 pub mod layout;
+pub mod limits;
 pub mod metrics;
 pub mod placement;
 pub mod settings;

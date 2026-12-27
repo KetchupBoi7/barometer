@@ -21,6 +21,7 @@ pub struct Surface {
     pub dc: HDC,
     bitmap: HBITMAP,
     previous: HGDIOBJ,
+    pixels: *const u8,
     pub width: i32,
     pub height: i32,
 }
@@ -46,6 +47,7 @@ impl Surface {
                     dc,
                     bitmap,
                     previous: SelectObject(dc, bitmap.into()),
+                    pixels: pixels.cast(),
                     width,
                     height,
                 }),
@@ -55,6 +57,22 @@ impl Surface {
                 }
             }
         }
+    }
+
+    /// A copy of the image as red, green, blue and alpha bytes, premultiplied.
+    pub fn rgba(&self) -> Vec<u8> {
+        let size = self.width as usize * self.height as usize * 4;
+        // The bitmap owns this many bytes until it is dropped. Windows may
+        // still be drawing into them, so that has to finish first.
+        let bgra = unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts(self.pixels, size)
+        };
+        bgra.as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[blue, green, red, alpha]| [red, green, blue, alpha])
+            .collect()
     }
 }
 

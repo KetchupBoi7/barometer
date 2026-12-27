@@ -18,6 +18,9 @@ notification area (Windows may first put it behind the `^` arrow). Click the ico
 for settings. Right-click it for **Start with Windows** and **Exit**. Starting
 `barometer.exe` a second time also opens the settings.
 
+The settings window shows a live preview of the widget, and leaves out settings
+that do nothing at the moment.
+
 Changes apply immediately. They are stored in `%APPDATA%\barometer\config.toml`,
 which can also be edited by hand; the names match the original mod's settings.
 A value that can't be used falls back to its default, and the settings window

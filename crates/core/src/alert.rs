@@ -3,6 +3,13 @@
 /// How far a reading must fall below a threshold before the alert clears.
 pub const RELEASE_MARGIN: f64 = 3.0;
 
+/// When a reading turns into a warning, and when into something worse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Threshold {
+    pub warning: i32,
+    pub critical: i32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AlertLevel {
     #[default]
@@ -13,11 +20,12 @@ pub enum AlertLevel {
 
 impl AlertLevel {
     /// The next level for `value`, given the level shown before it.
-    pub fn next(self, value: Option<f64>, warning: i32, critical: i32) -> Self {
+    pub fn next(self, value: Option<f64>, threshold: Threshold) -> Self {
         let Some(value) = value.filter(|v| v.is_finite()) else {
             return Self::Normal;
         };
-        let (warning, critical) = (f64::from(warning), f64::from(critical));
+        let warning = f64::from(threshold.warning);
+        let critical = f64::from(threshold.critical);
         if value >= critical || (self == Self::Critical && value >= critical - RELEASE_MARGIN) {
             Self::Critical
         } else if value >= warning || (self != Self::Normal && value >= warning - RELEASE_MARGIN) {
@@ -31,9 +39,15 @@ impl AlertLevel {
 #[cfg(test)]
 mod tests {
     use super::AlertLevel::{self, *};
+    use super::Threshold;
+
+    const LIMIT: Threshold = Threshold {
+        warning: 75,
+        critical: 85,
+    };
 
     fn next(previous: AlertLevel, value: f64) -> AlertLevel {
-        previous.next(Some(value), 75, 85)
+        previous.next(Some(value), LIMIT)
     }
 
     #[test]
@@ -54,7 +68,7 @@ mod tests {
 
     #[test]
     fn missing_readings_clear_the_alert() {
-        assert_eq!(Critical.next(None, 75, 85), Normal);
-        assert_eq!(Critical.next(Some(f64::NAN), 75, 85), Normal);
+        assert_eq!(Critical.next(None, LIMIT), Normal);
+        assert_eq!(Critical.next(Some(f64::NAN), LIMIT), Normal);
     }
 }

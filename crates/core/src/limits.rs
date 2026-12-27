@@ -1,0 +1,68 @@
+//! What each number may be. The settings file and the settings window share
+//! these, so they can't disagree. The values are the original mod's.
+
+use std::ops::RangeInclusive;
+
+pub type Range = RangeInclusive<i32>;
+
+pub const WIDTH: Range = 330..=800;
+/// The mod has no upper limit: the widget moves to the nearest gap anyway.
+pub const LEFT_OFFSET: Range = 0..=i32::MAX;
+pub const MONITOR: Range = 1..=32;
+pub const UPDATE_INTERVAL: Range = 1..=10;
+pub const HISTORY_SECONDS: Range = 15..=180;
+pub const FONT_SIZE: Range = 9..=13;
+pub const TEXT_OPACITY: Range = 0..=100;
+
+pub const CPU_TEMPERATURE: AlertLimits = AlertLimits::new(40..=95, 105);
+pub const GPU_TEMPERATURE: AlertLimits = AlertLimits::new(40..=105, 115);
+pub const MEMORY_USE: AlertLimits = AlertLimits::new(50..=98, 100);
+
+/// Puts a value back within its range.
+pub fn limit(value: &mut i32, range: Range) {
+    *value = (*value).clamp(*range.start(), *range.end());
+}
+
+/// Where a warning and a critical level may be. Critical is always higher.
+#[derive(Clone, Debug)]
+pub struct AlertLimits {
+    pub warning: Range,
+    highest: i32,
+}
+
+impl AlertLimits {
+    const fn new(warning: Range, highest: i32) -> Self {
+        Self { warning, highest }
+    }
+
+    /// The range for the critical level that goes with a warning level.
+    pub fn critical(&self, warning: i32) -> Range {
+        warning + 1..=self.highest
+    }
+
+    /// The warning level wins: a critical level at or below it moves up.
+    pub fn apply(&self, warning: &mut i32, critical: &mut i32) {
+        limit(warning, self.warning.clone());
+        limit(critical, self.critical(*warning));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn critical_stays_above_the_warning() {
+        for limits in [CPU_TEMPERATURE, GPU_TEMPERATURE, MEMORY_USE] {
+            for warning in limits.warning.clone() {
+                assert!(!limits.critical(warning).is_empty());
+                let (mut low, mut high) = (warning, 0);
+                limits.apply(&mut low, &mut high);
+                assert_eq!((low, high), (warning, warning + 1));
+            }
+            let (mut low, mut high) = (i32::MAX, i32::MAX);
+            limits.apply(&mut low, &mut high);
+            assert_eq!((low, high), (*limits.warning.end(), limits.highest));
+        }
+    }
+}

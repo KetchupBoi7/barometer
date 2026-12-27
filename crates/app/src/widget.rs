@@ -318,8 +318,7 @@ impl Widget {
         if !new.same_sensors(&old) {
             self.worker.update(new.clone());
         }
-        let graph = |s: &Settings| (s.update_interval, s.history_seconds, s.gpu_adapter.clone());
-        if graph(new) != graph(&old) {
+        if !new.same_history(&old) {
             self.state.clear_history();
         }
         if new.left_offset != old.left_offset {
