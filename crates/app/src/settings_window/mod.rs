@@ -7,10 +7,13 @@ mod controls;
 mod look;
 mod pages;
 mod preview;
+mod updater;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::*;
@@ -22,9 +25,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use barometer_core::settings::{Settings, TemperatureSource};
 
-use crate::{icon, sensors, startup, store, widget};
+use crate::{icon, sensors, startup, store, update, widget};
 use pages::{Page, Surroundings};
 use preview::Preview;
+use updater::{Stage, Updater};
 
 const TITLE: &str = "barometer settings";
 /// Holding a slider changes a value many times a second.
@@ -67,6 +71,9 @@ pub fn run(config: PathBuf) -> Result<(), String> {
     if focus_existing() {
         return Ok(());
     }
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let updated = Arc::new(AtomicBool::new(false));
+    let window = (config.clone(), program.clone(), updated.clone());
     const ICON_SIZE: u32 = 64;
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -88,10 +95,17 @@ pub fn run(config: PathBuf) -> Result<(), String> {
             if !look::apply(&creation.egui_ctx) {
                 return Err("Windows' own fonts could not be read".into());
             }
-            Ok(Box::new(Window::new(config, &creation.egui_ctx)))
+            let (config, program, updated) = window;
+            let window = Window::new(config, program, updated, &creation.egui_ctx);
+            Ok(Box::new(window))
         }),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    if updated.load(Ordering::Relaxed) {
+        update::restart(&program, &config)
+            .map_err(|error| format!("The new version could not be started: {error}"))?;
+    }
+    Ok(())
 }
 
 /// Lists that take a moment to collect.
@@ -109,6 +123,9 @@ struct Window {
     /// What to go back to when temperatures are shown again.
     last_source: TemperatureSource,
     starts_with_windows: bool,
+    updater: Updater,
+    /// Tells `run` to start the new version once this window is gone.
+    updated: Arc<AtomicBool>,
     confirm_reset: bool,
     surroundings: Surroundings,
     lists: Lists,
@@ -124,7 +141,7 @@ struct Window {
 }
 
 impl Window {
-    fn new(config: PathBuf, ctx: &Context) -> Self {
+    fn new(config: PathBuf, program: PathBuf, updated: Arc<AtomicBool>, ctx: &Context) -> Self {
         let (settings, problems) = store::load(&config);
         let (sender, incoming_lists) = mpsc::channel();
         let preview = Preview::new(&settings, ctx);
@@ -143,6 +160,8 @@ impl Window {
             page: Page::Content,
             preview,
             last_source: TemperatureSource::Auto,
+            updater: Updater::new(program),
+            updated,
             confirm_reset: false,
             surroundings: Surroundings::default(),
             lists: Lists::default(),
@@ -211,6 +230,10 @@ impl eframe::App for Window {
         if let Ok(lists) = self.incoming_lists.try_recv() {
             self.lists = lists;
         }
+        self.updater.follow();
+        if self.updater.stage == Stage::Installed && !self.updated.swap(true, Ordering::Relaxed) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         let focused = ctx.input(|input| input.focused);
         if focused && !self.was_focused {
             // The tray menu or Task Manager may have changed it.
@@ -250,6 +273,7 @@ impl eframe::App for Window {
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save();
+        self.updater.finish();
     }
 }
 

@@ -209,7 +209,7 @@ unsafe fn add_icon(window: HWND) {
 fn set_tip(data: &mut NOTIFYICONDATAW) {
     let no_room = STATE.with_borrow(|state| state.as_ref().is_some_and(|s| s.no_room));
     let text = if no_room {
-        "barometer: no room on the taskbar"
+        "barometer: no room, so the widget is hidden"
     } else {
         "barometer"
     };

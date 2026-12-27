@@ -7,7 +7,7 @@ use eframe::egui::*;
 use barometer_core::hotkey::Hotkey;
 use barometer_core::limits;
 use barometer_core::positions::Positions;
-use barometer_core::settings::{LayoutMode, Place};
+use barometer_core::settings::{LayoutMode, Place, Settings, WidthMode};
 
 use crate::monitors::{self, Monitor};
 use crate::settings_window::controls::{
@@ -22,6 +22,12 @@ const PLACES: [(Place, &str); 4] = [
     (Place::BeforeStart, "Before the Start button"),
     (Place::AfterApps, "After the app buttons"),
     (Place::BesideTray, "Beside the notification area"),
+];
+
+const WIDTHS: [(WidthMode, &str); 3] = [
+    (WidthMode::Custom, "Set it here"),
+    (WidthMode::Content, "Fit what it shows"),
+    (WidthMode::MatchTray, "Match the clock and tray icons"),
 ];
 
 /// What this page shows that other programs decide.
@@ -57,7 +63,13 @@ impl Window {
         self.look_around(ui.ctx());
         let around = &self.surroundings;
         let (status, vertical) = (around.widget, around.vertical);
-        if status.is_some_and(|status| status.no_room) {
+        if self.preview.is_empty() {
+            notice(
+                ui,
+                "The widget is too narrow to show anything, so it is hidden",
+                &["Make it wider under Width.".into()],
+            );
+        } else if status.is_some_and(|status| status.no_room) {
             notice(
                 ui,
                 "There is no room for the widget, so it is hidden",
@@ -159,40 +171,13 @@ impl Window {
             }
         });
         ui.add_space(8.0);
-        let full = s.preferred_layout == LayoutMode::Full;
         if vertical {
             hint(
                 ui,
                 "Your taskbar is at the side of the screen. The widget is as wide as it is.",
             );
         } else {
-            card(ui, |ui| {
-                toggle(
-                    ui,
-                    "Match the clock and tray icons",
-                    "Makes the widget as wide as they are, so both ends of the taskbar look even. \
-                     Details that don't fit are left out. A clock alone leaves room for CPU and GPU.",
-                    &mut s.match_tray,
-                );
-                if s.match_tray || !full {
-                    return;
-                }
-                slider(
-                    ui,
-                    "Widget width",
-                    "With every field shown, in logical pixels. Hidden temperatures reduce it.",
-                    &mut s.width,
-                    limits::WIDTH,
-                    "",
-                );
-            });
-            if !full && !s.match_tray {
-                hint(
-                    ui,
-                    "This layout is as wide as its content. Only the full layout has a width \
-                     setting.",
-                );
-            }
+            card(ui, |ui| width(ui, s));
         }
         if put_back {
             self.put_back();
@@ -208,6 +193,78 @@ impl Window {
         }
         self.surroundings.checked = None;
     }
+}
+
+fn width(ui: &mut Ui, s: &mut Settings) {
+    let full = s.preferred_layout == LayoutMode::Full;
+    let graphs = full && (s.show_cpu_graph || s.show_gpu_graph);
+    choice(
+        ui,
+        "Width",
+        match s.width_mode {
+            WidthMode::Custom => "In logical pixels, with the slider below.",
+            WidthMode::Content => "No wider than its text and graphs need.",
+            WidthMode::MatchTray => {
+                "Makes both ends of the taskbar look even. Details that don't fit are left out. \
+                 A clock alone leaves room for CPU and GPU."
+            }
+        },
+        &mut s.width_mode,
+        &WIDTHS,
+    );
+    match s.width_mode {
+        WidthMode::Custom => slider(
+            ui,
+            "Widget width",
+            if graphs {
+                "Narrower than about 300 it leaves out details, and at 0 it is hidden. Hidden \
+                 temperatures reduce it."
+            } else {
+                "The most it may take. Below what it needs it leaves out details, and at 0 it \
+                 is hidden."
+            },
+            &mut s.width,
+            limits::WIDTH,
+            "",
+        ),
+        WidthMode::Content if graphs => slider(
+            ui,
+            "Graph length",
+            "How wide each graph is.",
+            &mut s.graph_width,
+            limits::GRAPH_WIDTH,
+            "",
+        ),
+        WidthMode::Content => {}
+        WidthMode::MatchTray => number(
+            ui,
+            "Wider or narrower",
+            "Added to the width of the clock and tray icons. Below zero makes it narrower.",
+            &mut s.match_adjust,
+            limits::MATCH_ADJUST,
+            "",
+        ),
+    }
+    slider(
+        ui,
+        "Space between columns",
+        if graphs && s.width_mode != WidthMode::Content {
+            "The graphs get longer or shorter to make up for it."
+        } else {
+            "Between the readings that are next to each other."
+        },
+        &mut s.column_gap,
+        limits::COLUMN_GAP,
+        "",
+    );
+    slider(
+        ui,
+        "Space at the ends",
+        "Before the first reading and after the last.",
+        &mut s.side_padding,
+        limits::SIDE_PADDING,
+        "",
+    );
 }
 
 fn describe(monitor: &Monitor) -> String {

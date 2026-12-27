@@ -12,7 +12,7 @@ use barometer_core::color::{Palette, Theme};
 use barometer_core::layout::{FontMetrics, WIDGET_HEIGHT};
 use barometer_core::metrics::Snapshot;
 use barometer_core::placement::{self, Preferred, Spot, Taskbar};
-use barometer_core::settings::{LayoutMode, Settings};
+use barometer_core::settings::{LayoutMode, Settings, WidthMode};
 use barometer_core::state::{Scene, WidgetState};
 
 use crate::log;
@@ -35,6 +35,8 @@ pub struct Preview {
     /// the taskbar.
     now: Instant,
     drawn: Option<Drawn>,
+    /// These settings leave no room for anything.
+    empty: bool,
 }
 
 struct Drawn {
@@ -77,7 +79,12 @@ impl Preview {
             collected: settings.clone(),
             now: Instant::now(),
             drawn: None,
+            empty: false,
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.empty
     }
 
     /// Collects readings the way `settings` ask for. Restarting the sensors
@@ -128,14 +135,26 @@ impl Preview {
             room: f64::from(bar.width() - 2.0 * PADDING),
             pixels_per_point: f64::from(pixels_per_point),
             side,
-            tray: taskbar::tray_width().filter(|_| settings.match_tray),
+            tray: taskbar::tray_width().filter(|_| settings.width_mode == WidthMode::MatchTray),
         };
         if self.drawn.as_ref().is_none_or(|drawn| drawn.from != input) {
             if let Err(error) = self.draw(ui.ctx(), input) {
                 log!("preview failed: {error}");
             }
         }
-        let Some(drawn) = &self.drawn else { return };
+        let Some(drawn) = &self.drawn else {
+            if self.empty {
+                let words = "Hidden at this width";
+                let font = TextStyle::Small.resolve(ui.style());
+                let gray = Color32::from_gray(0x80);
+                ui.painter()
+                    .text(bar.center(), Align2::CENTER_CENTER, words, font, gray);
+                response.widget_info(|| {
+                    WidgetInfo::labeled(Role::Image, true, format!("Preview: {words}"))
+                });
+            }
+            return;
+        };
         response.widget_info(|| {
             let words = drawn.scene.texts.iter().map(|text| text.text.as_str());
             let words: Vec<_> = words.collect();
@@ -180,6 +199,7 @@ impl Preview {
             previous: 0.0,
         };
         let found = placement::resolve(settings, &empty, preferred, &metrics);
+        self.empty = found.is_none();
         let Some(found) = found else {
             self.drawn = None;
             return Ok(());

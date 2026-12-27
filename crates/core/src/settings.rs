@@ -1,5 +1,5 @@
-//! User settings. Keys, defaults and limits match the original mod, which
-//! doesn't have `place` and `matchTray`.
+//! User settings. Keys and defaults match the original mod, which doesn't have
+//! `place` and most of the settings for the width.
 //!
 //! The mod's `reserveSpace` and `reserveGap` are missing on purpose: they move
 //! the Start button, which is only possible from inside Explorer.
@@ -44,6 +44,19 @@ impl Place {
     }
 }
 
+/// What decides how wide the widget is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WidthMode {
+    /// The `width` setting. This is what the mod does.
+    #[default]
+    Custom,
+    /// Its text, and graphs of `graphWidth`.
+    Content,
+    /// As wide as the clock and the tray icons.
+    MatchTray,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NetworkUnit {
@@ -84,9 +97,13 @@ pub enum ThermalZoneAggregation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub width_mode: WidthMode,
     pub width: i32,
-    /// As wide as the clock and the tray icons, instead of `width`.
-    pub match_tray: bool,
+    /// Added to the width of the clock and the tray icons.
+    pub match_adjust: i32,
+    pub graph_width: i32,
+    pub column_gap: i32,
+    pub side_padding: i32,
     pub preferred_layout: LayoutMode,
     pub show_cpu_graph: bool,
     pub show_gpu_graph: bool,
@@ -125,8 +142,12 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            width_mode: WidthMode::Custom,
             width: 410,
-            match_tray: false,
+            match_adjust: 0,
+            graph_width: 80,
+            column_gap: 14,
+            side_padding: 6,
             preferred_layout: LayoutMode::Full,
             show_cpu_graph: true,
             show_gpu_graph: true,
@@ -171,7 +192,13 @@ impl Settings {
         let mut problems = Vec::new();
         let mut settings = Self::default();
         match text.parse::<toml::Table>() {
-            Ok(table) => {
+            Ok(mut table) => {
+                // What version 0.1 had instead of `widthMode`.
+                if let Some(value) = table.remove("matchTray") {
+                    if value.as_bool() == Some(true) && !table.contains_key("widthMode") {
+                        settings.width_mode = WidthMode::MatchTray;
+                    }
+                }
                 for (key, value) in table {
                     let known = toml::Table::try_from(&settings)
                         .ok()
@@ -198,9 +225,13 @@ impl Settings {
         toml::to_string(self).unwrap_or_default()
     }
 
-    /// Applies the mod's limits. Returns a note for each colour it replaced.
+    /// Applies the limits. Returns a note for each colour it replaced.
     pub fn sanitize(&mut self) -> Vec<String> {
         limit(&mut self.width, limits::WIDTH);
+        limit(&mut self.match_adjust, limits::MATCH_ADJUST);
+        limit(&mut self.graph_width, limits::GRAPH_WIDTH);
+        limit(&mut self.column_gap, limits::COLUMN_GAP);
+        limit(&mut self.side_padding, limits::SIDE_PADDING);
         limit(&mut self.left_offset, limits::LEFT_OFFSET);
         limit(&mut self.monitor, limits::MONITOR);
         limit(&mut self.update_interval, limits::UPDATE_INTERVAL);
@@ -336,10 +367,16 @@ mod tests {
             "gpuTempSensor",
         ];
         assert_eq!(expected.len(), 33);
-        // And barometer's own.
-        assert_eq!(table.len(), expected.len() + 2);
-        assert!(table.contains_key("place") && table.contains_key("matchTray"));
-        for key in expected {
+        let own = [
+            "place",
+            "widthMode",
+            "matchAdjust",
+            "graphWidth",
+            "columnGap",
+            "sidePadding",
+        ];
+        assert_eq!(table.len(), expected.len() + own.len());
+        for key in expected.into_iter().chain(own) {
             assert!(table.contains_key(key), "{key}");
         }
     }
@@ -365,6 +402,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_old_name_for_matching_the_tray() {
+        for (text, expected) in [
+            ("matchTray = true", WidthMode::MatchTray),
+            ("matchTray = false", WidthMode::Custom),
+            (
+                "matchTray = true\nwidthMode = \"content\"",
+                WidthMode::Content,
+            ),
+        ] {
+            let (settings, problems) = Settings::from_toml(text);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(settings.width_mode, expected, "{text}");
+        }
+    }
+
+    #[test]
     fn round_trips() {
         let settings = Settings {
             width: 500,
@@ -377,12 +430,16 @@ mod tests {
     }
 
     #[test]
-    fn limits_match_the_mod() {
+    fn applies_the_limits() {
+        for (written, used) in [(-20, 0), (0, 0), (300, 300), (5000, 800)] {
+            let (settings, _) = Settings::from_toml(&format!("width = {written}"));
+            assert_eq!(settings.width, used);
+        }
         let (settings, _) = Settings::from_toml(
-            "width = 300\nleftOffset = -5\nmonitor = 99\nupdateInterval = 0\nfontSize = 40\n\
+            "columnGap = 0\nsidePadding = 99\nleftOffset = -5\nmonitor = 99\nupdateInterval = 0\nfontSize = 40\n\
              cpuWarningTemp = 95\ncpuCriticalTemp = 50\nmemoryWarningPercent = 98\nmemoryCriticalPercent = 10",
         );
-        assert_eq!(settings.width, 330);
+        assert_eq!((settings.column_gap, settings.side_padding), (4, 30));
         assert_eq!(settings.left_offset, 0);
         assert_eq!(settings.monitor, 32);
         assert_eq!(settings.update_interval, 1);

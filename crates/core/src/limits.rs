@@ -1,11 +1,17 @@
 //! What each number may be. The settings file and the settings window share
-//! these, so they can't disagree. The values are the original mod's.
+//! these, so they can't disagree. The values are the original mod's, except for
+//! the width: the mod stops at 330.
 
 use std::ops::RangeInclusive;
 
 pub type Range = RangeInclusive<i32>;
 
-pub const WIDTH: Range = 330..=800;
+pub const WIDTH: Range = 0..=800;
+pub const MATCH_ADJUST: Range = -200..=200;
+pub const GRAPH_WIDTH: Range = 24..=300;
+/// Closer than this, one column's text would run into the next.
+pub const COLUMN_GAP: Range = 4..=40;
+pub const SIDE_PADDING: Range = 0..=30;
 /// The mod has no upper limit: the widget moves to the nearest gap anyway.
 pub const LEFT_OFFSET: Range = 0..=i32::MAX;
 pub const MONITOR: Range = 1..=32;

@@ -16,6 +16,7 @@ pub use position::Surroundings;
 
 use super::controls::{focus_ring, notice};
 use super::{look, Window};
+use crate::update;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -74,6 +75,13 @@ impl Window {
             painter.text(middle + vec2(44.0, 0.0), left, name, font, color);
             focus_ring(ui, &response, 6.0);
         }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            let version = RichText::new(format!("Version {}", update::VERSION));
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(version.small().weak());
+            });
+        });
     }
 
     pub fn page(&mut self, ui: &mut Ui) {

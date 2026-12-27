@@ -3,8 +3,8 @@
 //! Positions run along the taskbar: from the left on a horizontal one, and from
 //! the top on one at the side of the screen.
 
-use crate::layout::{FontMetrics, Layout, CPU, GPU, ROW_HEIGHT};
-use crate::settings::{LayoutMode, Place, Settings};
+use crate::layout::{FontMetrics, Layout, Processors, CPU, GPU, ROW_HEIGHT, TEMP_WIDTH};
+use crate::settings::{LayoutMode, Place, Settings, WidthMode};
 
 /// Space kept clear of taskbar buttons and edges.
 pub const CLEARANCE: f64 = 6.0;
@@ -223,25 +223,48 @@ fn width_of_tray(settings: &Settings, taskbar: &Taskbar) -> Option<f64> {
     Some(tray - TRAY_INSET - before)
 }
 
-/// The fullest layout with exactly this width whose text stays readable.
+/// What [`resolve_exact`] should aim for.
+#[derive(Clone, Copy)]
+struct Target {
+    width: f64,
+    /// Whether network speed comes on top of that.
+    plus_network: bool,
+}
+
+/// The fullest layout with exactly this width whose text stays readable, or as
+/// much of the width as the taskbar has free.
 fn resolve_exact(
     settings: &Settings,
     taskbar: &Taskbar,
     preferred: Preferred,
     font: &FontMetrics,
-    width: f64,
+    target: Target,
 ) -> Option<Placement> {
+    if target.width <= 0.0 {
+        return None;
+    }
     // As much as the standard layout may shrink.
     let smallest = (MINIMUM_FONT / f64::from(settings.font_size)).max(0.85);
-    let position = position_for(taskbar, preferred, width, 1.0)?;
+    let room = free_gaps(taskbar)
+        .iter()
+        .fold(0.0, |most: f64, gap| most.max(gap.end - gap.start));
     let height = taskbar.thickness;
     let fit = |stretched: &dyn Fn(f64) -> Layout| {
         let natural = stretched(0.0);
+        let network = if target.plus_network {
+            natural.network_width(settings)
+        } else {
+            0.0
+        };
+        let width = (target.width + network).min(room);
         let scale = (width / natural.width)
             .min(height / natural.height)
             .min(1.0);
-        (scale + EPSILON >= smallest).then(|| Placement {
-            position,
+        if scale + EPSILON < smallest {
+            return None;
+        }
+        Some(Placement {
+            position: position_for(taskbar, preferred, width, 1.0)?,
             layout: stretched(width / scale),
             scale,
         })
@@ -251,8 +274,8 @@ fn resolve_exact(
         .find_map(|mode| fit(&|width| Layout::stretched(settings, font, *mode, height, width)))
         .or_else(|| {
             // Beside a clock on its own, as on most second monitors.
-            [true, false].into_iter().find_map(|temperatures| {
-                fit(&|width| Layout::processors(settings, font, temperatures, height, width))
+            Processors::ALL.into_iter().find_map(|parts| {
+                fit(&|width| Layout::processors(settings, font, parts, height, width))
             })
         })
 }
@@ -313,9 +336,15 @@ fn resolve_rows(
     preferred: Preferred,
     font: &FontMetrics,
 ) -> Option<Placement> {
-    if settings.match_tray {
-        let width = width_of_tray(settings, taskbar).filter(|width| *width > 0.0);
-        let found = width.and_then(|w| resolve_exact(settings, taskbar, preferred, font, w));
+    if settings.width_mode == WidthMode::MatchTray {
+        // On a taskbar where the adjustment leaves too little, it doesn't count.
+        let found = [settings.match_adjust, 0].into_iter().find_map(|adjust| {
+            let target = Target {
+                width: width_of_tray(settings, taskbar)? + f64::from(adjust),
+                plus_network: false,
+            };
+            resolve_exact(settings, taskbar, preferred, font, target)
+        });
         // Without a tray, or beside one narrower than any readable widget, it
         // keeps its usual width.
         if found.is_some() {
@@ -323,6 +352,19 @@ fn resolve_rows(
         }
     }
 
+    let full = settings.preferred_layout == LayoutMode::Full;
+    let graphs = full && (settings.show_cpu_graph || settings.show_gpu_graph);
+    let target = Target {
+        width: match settings.width_mode {
+            WidthMode::Content => f64::INFINITY,
+            // Hidden temperatures release their space.
+            _ if graphs && !settings.shows_temperatures() => f64::from(settings.width) - TEMP_WIDTH,
+            _ => f64::from(settings.width),
+        },
+        plus_network: true,
+    };
+    let within =
+        |layout: &Layout| layout.width <= target.width + layout.network_width(settings) + EPSILON;
     let evaluate = |layout: Layout, minimum_scale: f64| {
         let by_height = if taskbar.thickness > 0.0 {
             taskbar.thickness / layout.height
@@ -343,7 +385,8 @@ fn resolve_rows(
     let font_scale = MINIMUM_FONT / f64::from(settings.font_size);
 
     // First choice: the standard full layout, shrunk to 85% at most.
-    if settings.preferred_layout == LayoutMode::Full {
+    let standard = full && settings.width_mode != WidthMode::Content;
+    if standard && Layout::fixed_fits(settings) {
         let fixed = Layout::fixed(settings, font);
         let shows_graphs = fixed.graphs.iter().any(Option::is_some);
         if shows_graphs && fits_fixed_cells(&fixed, font) {
@@ -355,13 +398,22 @@ fn resolve_rows(
 
     let modes = modes(settings.preferred_layout);
     let measured = |mode| Layout::measured(settings, font, mode, taskbar.thickness);
-    if let Some(placement) = modes.iter().find_map(|mode| evaluate(measured(*mode), 1.0)) {
+    if !within(&measured(settings.preferred_layout)) {
+        // Asked to be narrower than its content.
+        return resolve_exact(settings, taskbar, preferred, font, target);
+    }
+    let allowed = |mode: &LayoutMode| Some(measured(*mode)).filter(|layout| within(layout));
+    if let Some(placement) = modes
+        .iter()
+        .filter_map(allowed)
+        .find_map(|layout| evaluate(layout, 1.0))
+    {
         return Some(placement);
     }
-    // Last resort: shrink a compact layout, as far as the text stays readable.
+    // Then shrink a compact layout, as far as the text stays readable.
     let mut best: Option<Placement> = None;
-    for mode in &modes[modes.len() - 2..] {
-        if let Some(placement) = evaluate(measured(*mode), font_scale) {
+    for layout in modes[modes.len() - 2..].iter().filter_map(allowed) {
+        if let Some(placement) = evaluate(layout, font_scale) {
             if best
                 .as_ref()
                 .is_none_or(|b| placement.scale > b.scale + EPSILON)
@@ -370,7 +422,8 @@ fn resolve_rows(
             }
         }
     }
-    best
+    // Last resort: only CPU and GPU, in whatever is free.
+    best.or_else(|| resolve_exact(settings, taskbar, preferred, font, target))
 }
 
 /// For a taskbar at the side of the screen, which the mod doesn't support.
@@ -542,7 +595,73 @@ mod tests {
             mode_for(&settings, &gap(180.0)),
             Some((LayoutMode::CompactTwoRows, false))
         );
-        assert_eq!(mode_for(&settings, &gap(60.0)), None);
+        // Only CPU and GPU are left, and at last nothing.
+        let processors = |room| resolve(&settings, &gap(room), at(10.0), &font(&settings));
+        let found = processors(60.0).unwrap();
+        assert_eq!(found.position.length, 60.0);
+        assert_eq!(found.layout.cells[crate::layout::RAM].width, 0.0);
+        assert_eq!(processors(30.0), None);
+    }
+
+    #[test]
+    fn any_width_works_down_to_nothing() {
+        for (preferred_layout, temperatures, show_network, font_size) in [
+            (LayoutMode::Full, true, false, 11),
+            (LayoutMode::Full, true, true, 11),
+            (LayoutMode::Full, false, false, 11),
+            (LayoutMode::Full, true, false, 13),
+            (LayoutMode::NoGraphs, true, false, 11),
+            (LayoutMode::CompactTwoRows, true, true, 11),
+            (LayoutMode::CompactOneRow, true, false, 11),
+        ] {
+            let mut settings = Settings {
+                preferred_layout,
+                show_network,
+                font_size,
+                ..Settings::default()
+            };
+            if !temperatures {
+                settings.temperature_source = crate::settings::TemperatureSource::Disabled;
+            }
+            let font = font(&settings);
+            let mut shown = 0;
+            let mut before = 0.0;
+            for width in 0..=600 {
+                settings.width = width;
+                let Some(found) = resolve(&settings, &real_taskbar(), at(10.0), &font) else {
+                    assert_eq!(shown, 0, "gone again at {width}");
+                    continue;
+                };
+                shown += 1;
+                let network = found.layout.network_width(&settings);
+                let own = found.position.length - network;
+                // Never wider than asked, and a wider setting never shrinks it.
+                assert!(own <= f64::from(width) + 1e-6, "{width}: {own}");
+                assert!(own >= before - 1.0, "{width}: {own} after {before}");
+                assert!(found.scale * f64::from(font_size) >= MINIMUM_FONT - 1e-6);
+                if preferred_layout == LayoutMode::Full && temperatures {
+                    assert!((own - f64::from(width)).abs() < 1e-6, "{width}: {own}");
+                }
+                before = own;
+            }
+            // Percentages alone need 33 pixels when shrunk, and 40 more go to
+            // temperatures even while those are hidden.
+            assert_eq!(shown, if temperatures { 568 } else { 528 });
+        }
+    }
+
+    #[test]
+    fn fits_the_content() {
+        let settings = Settings {
+            width_mode: WidthMode::Content,
+            // Doesn't count.
+            width: 0,
+            ..Settings::default()
+        };
+        let font = font(&settings);
+        let found = resolve(&settings, &real_taskbar(), at(10.0), &font).unwrap();
+        assert_eq!((found.layout.mode, found.scale), (LayoutMode::Full, 1.0));
+        assert_eq!(found.layout.graphs[0].unwrap().width, 80.0);
     }
 
     #[test]
@@ -692,7 +811,7 @@ mod tests {
     #[test]
     fn matches_the_width_of_the_tray() {
         let settings = Settings {
-            match_tray: true,
+            width_mode: WidthMode::MatchTray,
             ..Settings::default()
         };
         let font = font(&settings);
@@ -727,8 +846,20 @@ mod tests {
             assert_eq!(found.layout.shows_temperatures, temperatures);
             assert_eq!(found.layout.cells[crate::layout::RAM].width, 0.0);
         }
+        // The adjustment counts where it leaves a readable widget.
+        for (adjust, width, expected) in
+            [(30, 241.0, 257.0), (-30, 241.0, 197.0), (-60, 106.0, 92.0)]
+        {
+            let settings = Settings {
+                match_adjust: adjust,
+                ..settings.clone()
+            };
+            let found = resolve(&settings, &with_tray(width), place(offset), &font).unwrap();
+            assert_eq!(found.position.length, expected);
+        }
         // Too narrow to read, or no tray at all: the usual width.
-        assert_eq!(found(50.0, offset).0.length, 410.0);
+        assert_eq!(found(50.0, offset).0.length, 36.0);
+        assert_eq!(found(40.0, offset).0.length, 410.0);
         let none = resolve(&settings, &bar(1600.0, 48.0, &[]), place(offset), &font);
         assert_eq!(none.unwrap().position.length, 410.0);
     }

@@ -3,6 +3,7 @@
 //! barometer [--config FILE] [--verbose]   show the widget
 //! barometer --settings [--config FILE]    show the settings window
 //! barometer --readings [COUNT]            print sensor readings instead
+//! barometer --version                     print the version
 
 // Without this, a console window would open next to the widget.
 #![windows_subsystem = "windows"]
@@ -16,6 +17,7 @@ mod startup;
 mod store;
 mod taskbar;
 mod tray;
+mod update;
 mod widget;
 
 use std::path::PathBuf;
@@ -65,10 +67,12 @@ fn main() {
                 None => fail("--config needs a file"),
             },
             "--settings" => settings = true,
+            "--version" => return println!("{}", update::describe(update::VERSION)),
             "--verbose" => VERBOSE.store(true, Ordering::Relaxed),
             other => fail(&format!("unknown option: {other}")),
         }
     }
+    update::clean_up();
     // Starting it again is how people look for the settings.
     let result = if settings || already_running() {
         settings_window::run(config)

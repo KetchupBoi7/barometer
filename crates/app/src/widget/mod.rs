@@ -8,14 +8,20 @@ mod mover;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::core::{w, Result, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -157,6 +163,40 @@ pub fn start_moving() {
         let _ = AllowSetForegroundWindow(process);
     }
     Notify(control.0 as isize).post(START_MOVING);
+}
+
+/// Closes a running widget if it is one of these files. Returns whether it did,
+/// once its process is gone.
+pub fn close(programs: &[&Path]) -> bool {
+    const PATIENCE: u32 = 10_000;
+    let Some(control) = running() else {
+        return false;
+    };
+    unsafe {
+        let mut process = 0;
+        GetWindowThreadProcessId(control, Some(&mut process));
+        let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+        let Ok(process) = OpenProcess(access, false, process) else {
+            return false;
+        };
+        let mut name = [0u16; 1024];
+        let mut length = name.len() as u32;
+        let buffer = PWSTR(name.as_mut_ptr());
+        let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer, &mut length);
+        // The same file can be written in several ways.
+        let running = PathBuf::from(String::from_utf16_lossy(&name[..length as usize]));
+        let running = running.canonicalize().ok().filter(|_| named.is_ok());
+        let ours = running.is_some()
+            && programs
+                .iter()
+                .any(|program| program.canonicalize().ok() == running);
+        let closed = ours && {
+            Notify(control.0 as isize).post(WM_CLOSE);
+            WaitForSingleObject(process, PATIENCE) == WAIT_OBJECT_0
+        };
+        let _ = CloseHandle(process);
+        closed
+    }
 }
 
 /// How a running widget is doing.

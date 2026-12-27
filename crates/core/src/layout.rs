@@ -3,17 +3,19 @@
 //! Sizes are logical pixels (96 per inch) until [`Layout::to_pixels`].
 
 use crate::format;
-use crate::settings::{LayoutMode, Settings};
+use crate::settings::{LayoutMode, Settings, WidthMode};
 
 pub const WIDGET_HEIGHT: f64 = 38.0;
 pub const ROW_HEIGHT: f64 = 18.0;
 const ROW_GAP: f64 = 2.0;
-const COLUMN_GAP: f64 = 14.0;
-pub const SIDE_PADDING: f64 = 6.0;
 const LABEL_WIDTH: f64 = 28.0;
 const USAGE_WIDTH: f64 = 34.0;
-const TEMP_WIDTH: f64 = 40.0;
+/// Also what the widget is narrower by without temperatures.
+pub const TEMP_WIDTH: f64 = 40.0;
 const GRAPH_LEFT_GAP: f64 = 6.0;
+const MINIMUM_GRAPH: f64 = 24.0;
+/// What RAM and VRAM get in the standard layout.
+const MEMORY_WIDTH: [f64; 2] = [145.0, 170.0];
 const MEMORY_LABEL_WIDTH: f64 = 43.0;
 const MEMORY_PERCENT_WIDTH: f64 = 38.0;
 pub const GRAPH_HEIGHT: f64 = 12.0;
@@ -150,6 +152,23 @@ impl FontMetrics {
     }
 }
 
+/// How much of CPU and GPU to show where there is no room for memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Processors {
+    WithTemperatures,
+    WithoutTemperatures,
+    /// Not even their names. CPU is the upper one.
+    OnlyPercentages,
+}
+
+impl Processors {
+    pub const ALL: [Self; 3] = [
+        Self::WithTemperatures,
+        Self::WithoutTemperatures,
+        Self::OnlyPercentages,
+    ];
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub mode: LayoutMode,
@@ -177,6 +196,13 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Whether the width setting leaves room for the standard full layout.
+    pub fn fixed_fits(settings: &Settings) -> bool {
+        let compute = LABEL_WIDTH + USAGE_WIDTH + TEMP_WIDTH + GRAPH_LEFT_GAP + MINIMUM_GRAPH;
+        let spaces = 2 * settings.side_padding + settings.column_gap;
+        f64::from(settings.width) >= f64::from(spaces) + compute + MEMORY_WIDTH[0]
+    }
+
     /// The standard full layout. Its columns come from the width setting.
     pub fn fixed(settings: &Settings, font: &FontMetrics) -> Self {
         Self::build(settings, font, LayoutMode::Full, WIDGET_HEIGHT, true, None)
@@ -209,18 +235,23 @@ impl Layout {
     pub fn processors(
         settings: &Settings,
         font: &FontMetrics,
-        temperatures: bool,
+        parts: Processors,
         height: f64,
         width: f64,
     ) -> Self {
         let mode = LayoutMode::CompactTwoRows;
+        let padding = f64::from(settings.side_padding);
         let mut layout = Self::build(settings, font, mode, height, false, None);
-        layout.shows_temperatures &= temperatures;
+        layout.shows_temperatures &= parts == Processors::WithTemperatures;
         layout.net_cells = None;
         for first in [RAM, VRAM] {
             layout.cells[first..first + 3].fill(Rect::default());
         }
         for first in [CPU, GPU] {
+            if parts == Processors::OnlyPercentages {
+                let label = std::mem::take(&mut layout.cells[first].width);
+                layout.cells[first + 1].x -= label;
+            }
             let last = if layout.shows_temperatures {
                 first + 2
             } else {
@@ -228,8 +259,8 @@ impl Layout {
                 first + 1
             };
             let cell = &mut layout.cells[last];
-            layout.width = (cell.x + cell.width + SIDE_PADDING).max(width);
-            cell.width = layout.width - SIDE_PADDING - cell.x;
+            layout.width = (cell.x + cell.width + padding).max(width);
+            cell.width = layout.width - padding - cell.x;
         }
         layout
     }
@@ -242,6 +273,8 @@ impl Layout {
         fixed: bool,
         exact_width: Option<f64>,
     ) -> Self {
+        let padding = f64::from(settings.side_padding);
+        let gap = f64::from(settings.column_gap);
         let full = mode == LayoutMode::Full;
         let single = mode == LayoutMode::CompactOneRow;
         let graph_visible = [
@@ -275,7 +308,6 @@ impl Layout {
                 }
             }
         }
-        let temperature_width = widths[CPU + 2];
         if !shows_temperatures {
             widths[CPU + 2] = 0.0;
             widths[GPU + 2] = 0.0;
@@ -300,22 +332,19 @@ impl Layout {
 
         let (width, height, row_height, row_gap);
         if fixed {
-            let inner = f64::from(settings.width) - 2.0 * SIDE_PADDING;
-            memory = (inner * 0.38).clamp(145.0, 170.0);
-            compute = inner - COLUMN_GAP - memory;
-            let graph =
-                (compute - LABEL_WIDTH - USAGE_WIDTH - TEMP_WIDTH - GRAPH_LEFT_GAP).max(24.0);
+            let inner = f64::from(settings.width) - 2.0 * padding;
+            memory = (inner * 0.38).clamp(MEMORY_WIDTH[0], MEMORY_WIDTH[1]);
+            compute = inner - gap - memory;
+            let graph = (compute - LABEL_WIDTH - USAGE_WIDTH - TEMP_WIDTH - GRAPH_LEFT_GAP)
+                .max(MINIMUM_GRAPH);
             if !shows_temperatures {
-                compute -= temperature_width;
+                compute -= TEMP_WIDTH;
             }
             if !shows_graphs {
                 compute -= graph + GRAPH_LEFT_GAP;
             }
-            width = 2.0 * SIDE_PADDING
-                + COLUMN_GAP
-                + compute
-                + memory
-                + if net > 0.0 { net + COLUMN_GAP } else { 0.0 };
+            width =
+                2.0 * padding + gap + compute + memory + if net > 0.0 { net + gap } else { 0.0 };
             widths[RAM + 2] = memory - widths[RAM] - widths[RAM + 1];
             widths[VRAM + 2] = widths[RAM + 2];
             height = WIDGET_HEIGHT;
@@ -323,14 +352,17 @@ impl Layout {
             row_gap = ROW_GAP;
         } else {
             if shows_graphs {
-                compute += GRAPH_LEFT_GAP + 24.0;
-                let minimum = 2.0 * SIDE_PADDING + COLUMN_GAP + compute + memory;
+                compute += GRAPH_LEFT_GAP + MINIMUM_GRAPH;
+                let minimum = 2.0 * padding + gap + compute + memory;
                 // Hidden temperatures release space instead of lengthening graphs.
                 let preferred = match exact_width {
-                    Some(width) if net > 0.0 => width - net - COLUMN_GAP,
+                    Some(width) if net > 0.0 => width - net - gap,
                     Some(width) => width,
+                    None if settings.width_mode == WidthMode::Content => {
+                        minimum - MINIMUM_GRAPH + f64::from(settings.graph_width)
+                    }
                     None if shows_temperatures => f64::from(settings.width),
-                    None => f64::from(settings.width) - temperature_width,
+                    None => f64::from(settings.width) - TEMP_WIDTH,
                 };
                 compute += (preferred - minimum).max(0.0);
             } else if let Some(exact) = exact_width {
@@ -343,10 +375,7 @@ impl Layout {
                     compute + memory
                 };
                 let nets = if net > 0.0 { groups / 2.0 } else { 0.0 };
-                let minimum = 2.0 * SIDE_PADDING
-                    + content
-                    + (groups - 1.0) * COLUMN_GAP
-                    + nets * (net + COLUMN_GAP);
+                let minimum = 2.0 * padding + content + (groups - 1.0) * gap + nets * (net + gap);
                 let extra = (exact - minimum).max(0.0) / groups;
                 for (first, width) in [
                     (CPU, &mut compute),
@@ -360,15 +389,15 @@ impl Layout {
                 }
             }
             let columns = if single {
-                compute + gpu + memory + vram + 3.0 * COLUMN_GAP
+                compute + gpu + memory + vram + 3.0 * gap
             } else {
-                compute + memory + COLUMN_GAP
+                compute + memory + gap
             };
             let net_columns = if single { 2.0 } else { 1.0 };
-            width = 2.0 * SIDE_PADDING
+            width = 2.0 * padding
                 + columns
                 + if net > 0.0 {
-                    net_columns * (net + COLUMN_GAP)
+                    net_columns * (net + gap)
                 } else {
                     0.0
                 };
@@ -402,15 +431,15 @@ impl Layout {
         let mut cells = [Rect::default(); 12];
         let mut graphs = [None; 2];
         let mut bars = [None; 2];
-        let mut next_x = SIDE_PADDING;
+        let mut next_x = padding;
         for (index, first) in GROUPS.into_iter().enumerate() {
             let is_memory = index >= 2;
             let x = if single {
                 next_x
             } else if is_memory {
-                SIDE_PADDING + compute + COLUMN_GAP
+                padding + compute + gap
             } else {
-                SIDE_PADDING
+                padding
             };
             let y = if single {
                 0.0
@@ -449,16 +478,16 @@ impl Layout {
                     height: BAR_HEIGHT,
                 });
             }
-            next_x += group_widths[index] + COLUMN_GAP;
+            next_x += group_widths[index] + gap;
         }
         let net_cells = (net > 0.0).then(|| {
             let mut net_cells = [Rect::default(); 4];
             for row in 0..2 {
                 let (x, y) = if single {
-                    (next_x + row as f64 * (net + COLUMN_GAP), 0.0)
+                    (next_x + row as f64 * (net + gap), 0.0)
                 } else {
                     (
-                        SIDE_PADDING + compute + memory + 2.0 * COLUMN_GAP,
+                        padding + compute + memory + 2.0 * gap,
                         row as f64 * (row_height + row_gap),
                     )
                 };
@@ -645,6 +674,17 @@ impl Layout {
         })
     }
 
+    /// The part of the width that is for network speed.
+    pub fn network_width(&self, settings: &Settings) -> f64 {
+        let Some([_, down, up_arrow, up]) = self.net_cells else {
+            return 0.0;
+        };
+        let column = up.x + up.width - up_arrow.x + f64::from(settings.column_gap);
+        // In one row they are next to each other.
+        let columns = if up.x > down.x { 2.0 } else { 1.0 };
+        columns * column
+    }
+
     /// Size along the taskbar and across it.
     pub fn extent(&self, vertical: bool) -> (f64, f64) {
         if vertical {
@@ -792,6 +832,8 @@ pub(crate) mod tests {
         )
     }
 
+    const PADDING: f64 = 6.0;
+
     fn right(rect: Rect) -> f64 {
         rect.x + rect.width
     }
@@ -932,9 +974,9 @@ pub(crate) mod tests {
                         .chain(layout.bars.iter().flatten())
                         .chain(layout.net_cells.iter().flatten());
                     for rect in rects {
-                        assert!(rect.x >= SIDE_PADDING && rect.y >= 0.0, "{mode:?} {rect:?}");
+                        assert!(rect.x >= PADDING && rect.y >= 0.0, "{mode:?} {rect:?}");
                         assert!(
-                            right(*rect) <= layout.width - SIDE_PADDING + 1e-9
+                            right(*rect) <= layout.width - PADDING + 1e-9
                                 && rect.y + rect.height <= layout.height + 1e-9,
                             "{mode:?} {rect:?} in {}x{}",
                             layout.width,
@@ -974,7 +1016,7 @@ pub(crate) mod tests {
                         .chain(wide.net_cells.iter().flatten())
                         .map(|cell| right(*cell))
                         .fold(0.0, f64::max);
-                    assert!((wide.width - SIDE_PADDING - edge).abs() < 1e-9, "{mode:?}");
+                    assert!((wide.width - PADDING - edge).abs() < 1e-9, "{mode:?}");
                 }
             }
         }
@@ -987,17 +1029,20 @@ pub(crate) mod tests {
             ..Settings::default()
         };
         let font = font(&settings);
-        let with = |temperatures, width| {
-            Layout::processors(&settings, &font, temperatures, 48.0, width).to_pixels(1.0)
-        };
-        for (temperatures, natural) in [(true, 90.0), (false, 58.0)] {
-            assert_eq!(with(temperatures, 0.0).width, natural);
-            let layout = with(temperatures, 100.0);
+        let with =
+            |parts, width| Layout::processors(&settings, &font, parts, 48.0, width).to_pixels(1.0);
+        for (parts, natural) in Processors::ALL.into_iter().zip([90.0, 58.0, 38.0]) {
+            assert_eq!(with(parts, 0.0).width, natural);
+            let layout = with(parts, 100.0);
             assert_eq!(layout.width, 100.0);
+            let temperatures = parts == Processors::WithTemperatures;
             let last = if temperatures { 2 } else { 1 };
             for first in [CPU, GPU] {
                 assert_eq!(right(layout.cells[first + last]), 94.0);
+                let named = layout.cells[first].width > 0.0;
+                assert_eq!(named, parts != Processors::OnlyPercentages);
             }
+            assert!(layout.cells[CPU + 1].x >= PADDING);
             assert_eq!(layout.cells[CPU + 2].width > 0.0, temperatures);
             assert!(layout.cells[GPU].y > layout.cells[CPU].y);
             for hidden in [RAM, VRAM] {
@@ -1007,6 +1052,69 @@ pub(crate) mod tests {
             }
             assert!(layout.net_cells.is_none() && layout.bars == [None; 2]);
         }
+    }
+
+    #[test]
+    fn the_standard_layout_needs_some_width() {
+        let with = |width, column_gap| Settings {
+            width,
+            column_gap,
+            ..Settings::default()
+        };
+        assert!(Layout::fixed_fits(&with(303, 14)) && !Layout::fixed_fits(&with(302, 14)));
+        assert!(Layout::fixed_fits(&with(293, 4)) && !Layout::fixed_fits(&with(292, 4)));
+        // At the limit, graphs are as short as they get and nothing overlaps.
+        let settings = with(303, 14);
+        let layout = Layout::fixed(&settings, &font(&settings));
+        assert_eq!(layout.width, 303.0);
+        assert_eq!(layout.graphs[0].unwrap().width, MINIMUM_GRAPH);
+        assert!(right(layout.graphs[0].unwrap()) <= layout.cells[RAM].x);
+    }
+
+    #[test]
+    fn spacing_and_graphs_have_their_own_settings() {
+        let content = Settings {
+            width_mode: WidthMode::Content,
+            show_network: true,
+            ..Settings::default()
+        };
+        let font = font(&content);
+        let measured = |settings: &Settings, mode| Layout::measured(settings, &font, mode, 48.0);
+        let plain = measured(&content, LayoutMode::Full);
+        assert_eq!(plain.graphs[0].unwrap().width, 80.0);
+        let longer = Settings {
+            graph_width: 100,
+            ..content.clone()
+        };
+        let longer = measured(&longer, LayoutMode::Full);
+        assert_eq!(longer.width, plain.width + 20.0);
+        // Two spaces between three columns, and one at each end.
+        let wider = Settings {
+            column_gap: 24,
+            side_padding: 11,
+            ..content.clone()
+        };
+        let roomy = measured(&wider, LayoutMode::Full);
+        assert_eq!(roomy.width, plain.width + 2.0 * 10.0 + 2.0 * 5.0);
+        assert_eq!(roomy.cells[CPU].x, 11.0);
+        // They don't change the width that was asked for.
+        let standard = |settings: &Settings| {
+            let settings = Settings {
+                show_network: false,
+                ..settings.clone()
+            };
+            Layout::fixed(&settings, &font).width
+        };
+        assert_eq!((standard(&content), standard(&wider)), (410.0, 410.0));
+        for (mode, spaces) in [(LayoutMode::Full, 1.0), (LayoutMode::CompactOneRow, 2.0)] {
+            let layout = measured(&wider, mode);
+            let expected = spaces * (24.0 + font.net_label + font.net_value);
+            assert_eq!(layout.network_width(&wider), expected);
+        }
+        assert_eq!(
+            measured(&Settings::default(), LayoutMode::Full).network_width(&content),
+            0.0
+        );
     }
 
     #[test]

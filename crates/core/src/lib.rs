@@ -15,3 +15,4 @@ pub mod placement;
 pub mod positions;
 pub mod settings;
 pub mod state;
+pub mod version;
