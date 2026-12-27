@@ -30,6 +30,16 @@ The file isn't signed, so Windows may warn you the first time you start it.
 To remove it, turn off **Start with Windows**, choose **Exit**, then delete
 `barometer.exe` and the folder `%APPDATA%\barometer`.
 
+### Updating
+
+The **App** page of the settings shows the version. **Check for updates** there asks
+GitHub for a newer one, and **Update now** installs it: barometer compares the
+download with the checksum GitHub lists, tries it out, takes its place and restarts.
+Settings are kept. barometer never goes online unless you press that button.
+
+Version 0.1.0 can't do this yet. To update it, choose **Exit** and replace
+`barometer.exe` with the new one.
+
 ## Using it
 
 The widget appears on the taskbar, and an icon in the notification area. Windows
@@ -64,6 +74,7 @@ nothing extra.
 | `--config FILE` | Use another settings file |
 | `--readings [COUNT]` | Print sensor readings instead of showing the widget |
 | `--verbose` | Print what the widget is doing |
+| `--version` | Print the version |
 
 ## Moving the widget
 
@@ -91,12 +102,8 @@ same places:
 - **Several monitors:** the widget can be on one taskbar or on all of them, and it
   remembers a place for each monitor. If its monitor is unplugged, it waits on the
   main one and returns later.
-- **Even ends:** **Match the clock and tray icons** makes the widget as wide as they
-  are, for a taskbar with centred apps. The text can get slightly smaller, and
-  details that still don't fit are left out. This works on each monitor by itself:
-  where there is only a clock, the widget shows just CPU and GPU.
-- **No room:** it first shrinks and then uses a smaller layout. If nothing fits, it
-  hides, and the tray icon and the settings say so.
+- **No room:** it first shrinks, then uses a smaller layout, and at last shows only
+  CPU and GPU. If nothing fits, it hides, and the tray icon and the settings say so.
 - **Taskbar at the left or right:** the readings are stacked in a column that fits
   the taskbar's width, with or without labels:
 
@@ -104,6 +111,21 @@ same places:
 
 Places are stored in `%APPDATA%\barometer\config.positions.toml`. Changing the
 place or distance in the settings replaces them.
+
+## Width
+
+The **Position** page has three ways to decide how wide the widget is:
+
+- **Set it here:** any width from 0 to 800. As it gets narrower, the widget leaves
+  out the graphs, then memory sizes, then RAM and VRAM, then temperatures and at last
+  the names. At 0 it is hidden.
+- **Fit what it shows:** no wider than the text needs, with graphs as long as you
+  like.
+- **Match the clock and tray icons:** as wide as they are, for a taskbar with centred
+  apps, or a little wider or narrower than that. This works on each monitor by
+  itself: where there is only a clock, the widget shows just CPU and GPU.
+
+The space between the columns and at both ends can be changed too.
 
 ## Building
 
@@ -123,8 +145,8 @@ The program is then in `target\release`.
 - Taskbar Styler themes are not supported.
 - While moving the widget, clicking elsewhere keeps the new place. The mod discards
   it.
-- The **Place** and **Match the clock and tray icons** settings and the column for
-  taskbars at the side are new.
+- The width can go below 330. The **Place** setting, the other ways to set the width,
+  the spacing and the column for taskbars at the side are new.
 - The interface is in English only.
 
 ## Credits
