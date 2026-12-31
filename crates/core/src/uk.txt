@@ -1,0 +1,15 @@
+# Ukrainian. Each English text is followed by its translation on the next line.
+on
+увімк.
+off
+вимк.
+Processor
+Процесор
+Graphics card
+Відеокарта
+Memory
+Пам’ять
+Disks
+Диски
+Network
+Мережа

@@ -2,18 +2,20 @@
 //!
 //! Sizes are logical pixels (96 per inch) until [`Layout::to_pixels`].
 
-use crate::format;
-use crate::settings::{LayoutMode, Settings, WidthMode};
+use crate::flow::{ItemCells, ItemWidths};
+use crate::format::{self, Units};
+use crate::reading::Reading;
+use crate::settings::{Labels, LayoutMode, Settings, WidthMode};
 
 pub const WIDGET_HEIGHT: f64 = 38.0;
 pub const ROW_HEIGHT: f64 = 18.0;
-const ROW_GAP: f64 = 2.0;
+pub(crate) const ROW_GAP: f64 = 2.0;
 const LABEL_WIDTH: f64 = 28.0;
 const USAGE_WIDTH: f64 = 34.0;
 /// Also what the widget is narrower by without temperatures.
 pub const TEMP_WIDTH: f64 = 40.0;
-const GRAPH_LEFT_GAP: f64 = 6.0;
-const MINIMUM_GRAPH: f64 = 24.0;
+pub(crate) const GRAPH_LEFT_GAP: f64 = 6.0;
+pub(crate) const MINIMUM_GRAPH: f64 = 24.0;
 /// What RAM and VRAM get in the standard layout.
 const MEMORY_WIDTH: [f64; 2] = [145.0, 170.0];
 const MEMORY_LABEL_WIDTH: f64 = 43.0;
@@ -21,14 +23,14 @@ const MEMORY_PERCENT_WIDTH: f64 = 38.0;
 pub const GRAPH_HEIGHT: f64 = 12.0;
 pub const BAR_HEIGHT: f64 = 1.25;
 /// Text in memory rows sits this much higher in measured layouts.
-const BAR_CLEARANCE: f64 = 2.25;
+pub(crate) const BAR_CLEARANCE: f64 = 2.25;
 
 /// Space at both sides of a column, on narrow and on wide taskbars.
-const COLUMN_PADDING: [f64; 2] = [4.0, 10.0];
+pub(crate) const COLUMN_PADDING: [f64; 2] = [4.0, 10.0];
 /// Taskbars at the side that show the names of windows are wider than this.
-const WIDE_COLUMN: f64 = 100.0;
+pub(crate) const WIDE_COLUMN: f64 = 100.0;
 /// Between the readings of a column.
-const BLOCK_GAP: f64 = 7.0;
+pub(crate) const BLOCK_GAP: f64 = 7.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -46,8 +48,19 @@ pub const VRAM: usize = 9;
 /// Rows in display order: CPU and GPU stack on the left, RAM and VRAM right.
 const GROUPS: [usize; 4] = [CPU, GPU, RAM, VRAM];
 
+/// The kinds of text that the widget writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Face {
+    #[default]
+    Value,
+    /// A name in front of a value.
+    Label,
+    /// One letter of Windows' icon font.
+    Icon,
+}
+
 /// Room needed for the widest text each cell can show.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FontMetrics {
     pub widths: [f64; 12],
     pub text_height: f64,
@@ -56,6 +69,8 @@ pub struct FontMetrics {
     /// The same without the total and the unit, for narrow columns.
     pub short_capacity: f64,
     pub short_rate: f64,
+    /// For each item of the custom layout.
+    pub items: Vec<ItemWidths>,
 }
 
 /// The capacity text to reserve room for, for example `23.7/24G`.
@@ -63,6 +78,8 @@ pub struct FontMetrics {
 pub struct CapacityBudgets {
     pub ram: String,
     pub vram: String,
+    /// The same for the value and the detail of each item.
+    pub items: Vec<[Vec<String>; 2]>,
 }
 
 impl Default for CapacityBudgets {
@@ -70,37 +87,64 @@ impl Default for CapacityBudgets {
         Self {
             ram: format::NO_CAPACITY.into(),
             vram: format::NO_CAPACITY.into(),
+            items: Vec::new(),
         }
+    }
+}
+
+/// What stands in front of a reading, unless it has a name of its own.
+pub fn label_of(settings: &Settings, reading: Reading) -> (&'static str, Face) {
+    let about = reading.about();
+    match settings.labels {
+        Labels::Names => (about.label, Face::Label),
+        Labels::Icons => (about.icon, Face::Icon),
+        Labels::Nothing => ("", Face::Label),
     }
 }
 
 impl FontMetrics {
     /// Measures every value a cell can hold, so changing readings never move
-    /// the columns. `measure` takes the text and whether it is a bold label,
-    /// and returns its width and height.
+    /// the columns. `measure` returns the width and height of a text.
     pub fn measure(
-        network_bits: bool,
+        settings: &Settings,
         budgets: &CapacityBudgets,
-        mut measure: impl FnMut(&str, bool) -> (f64, f64),
+        mut measure: impl FnMut(&str, Face) -> (f64, f64),
     ) -> Self {
+        let Units { bits, .. } = settings.units();
+        let units = settings.units();
         let mut text_height: f64 = 0.0;
         // Two extra pixels allow for glyphs that overhang their box.
-        let mut width = |text: &str, label: bool| {
-            let (width, height) = measure(text, label);
-            text_height = text_height.max(height.ceil());
+        let mut width_in = |text: &str, face: Face| {
+            if text.is_empty() {
+                return 0.0;
+            }
+            let (width, height) = measure(text, face);
+            if face != Face::Icon {
+                text_height = text_height.max(height.ceil());
+            }
             width.ceil() + 2.0
         };
         let mut widths = [0.0; 12];
-        for (index, label) in [(CPU, "CPU"), (GPU, "GPU"), (RAM, "RAM"), (VRAM, "VRAM")] {
-            widths[index] = width(label, true);
+        for (index, reading) in [
+            (CPU, Reading::CpuUse),
+            (GPU, Reading::GpuUse),
+            (RAM, Reading::Ram),
+            (VRAM, Reading::Vram),
+        ] {
+            let (label, face) = label_of(settings, reading);
+            widths[index] = width_in(label, face);
         }
+        let items = ItemWidths::measure(settings, budgets, &mut width_in);
+        let mut width =
+            |text: &str, label: bool| width_in(text, if label { Face::Label } else { Face::Value });
+        // Tenths are as wide as any other digit.
         let percent = (0..=100)
-            .map(|v| format::percent(Some(f64::from(v))))
-            .chain([format::percent(None)])
+            .map(|v| format::percent(Some(f64::from(v)), units))
+            .chain([format::percent(None, units)])
             .fold(0.0, |widest: f64, text| widest.max(width(&text, false)));
         let temperature = (-74..=200)
-            .map(|v| format::temperature(Some(f64::from(v))))
-            .chain([format::temperature(None)])
+            .map(|v| format::temperature(Some(f64::from(v)), units))
+            .chain([format::temperature(None, units)])
             .fold(0.0, |widest: f64, text| widest.max(width(&text, false)));
         for group in GROUPS {
             widths[group + 1] = percent;
@@ -122,7 +166,7 @@ impl FontMetrics {
             }
         }
         let net_label = width("\u{2193}", true).max(width("\u{2191}", true));
-        let units = if network_bits {
+        let units = if bits {
             format::BIT_UNITS
         } else {
             format::BYTE_UNITS
@@ -148,6 +192,7 @@ impl FontMetrics {
             net_value: net_value + 4.0,
             short_capacity,
             short_rate,
+            items,
         }
     }
 }
@@ -176,8 +221,8 @@ pub struct Layout {
     pub fixed: bool,
     pub width: f64,
     pub height: f64,
-    row_height: f64,
-    row_gap: f64,
+    pub(crate) row_height: f64,
+    pub(crate) row_gap: f64,
     /// Physical pixels per logical pixel, once converted.
     pub scale: f64,
     pub cells: [Rect; 12],
@@ -187,9 +232,11 @@ pub struct Layout {
     pub bars: [Option<Rect>; 2],
     /// Download arrow and rate, then upload arrow and rate.
     pub net_cells: Option<[Rect; 4]>,
+    /// The custom layout has these instead of all the others.
+    pub items: Vec<ItemCells>,
     pub shows_temperatures: bool,
     /// One reading below the other, for a taskbar at the side of the screen.
-    column: bool,
+    pub(crate) column: bool,
     pub centered: bool,
     pub short_capacity: bool,
     pub short_rates: bool,
@@ -519,6 +566,7 @@ impl Layout {
             graphs,
             bars,
             net_cells,
+            items: Vec::new(),
             shows_temperatures,
             column: false,
             centered: false,
@@ -666,6 +714,7 @@ impl Layout {
             graphs,
             bars,
             net_cells,
+            items: Vec::new(),
             shows_temperatures,
             column: true,
             centered,
@@ -691,6 +740,29 @@ impl Layout {
             (self.height, self.width)
         } else {
             (self.width, self.height)
+        }
+    }
+
+    /// An empty layout, for the custom items to be put into.
+    pub(crate) fn blank(width: f64, height: f64) -> Self {
+        Self {
+            mode: LayoutMode::Custom,
+            fixed: false,
+            width,
+            height,
+            row_height: height,
+            row_gap: 0.0,
+            scale: 1.0,
+            cells: [Rect::default(); 12],
+            graphs: [None; 2],
+            bars: [None; 2],
+            net_cells: None,
+            items: Vec::new(),
+            shows_temperatures: false,
+            column: false,
+            centered: false,
+            short_capacity: false,
+            short_rates: false,
         }
     }
 
@@ -726,8 +798,10 @@ impl Layout {
                 height: graph.height * scale,
             })
         });
+        result.items = self.items.iter().map(|item| item.scaled(scale)).collect();
         // Rounding must not push the last bar over the edge.
-        for bar in result.bars.iter().flatten() {
+        let bars = result.bars.iter().flatten();
+        for bar in bars.chain(result.items.iter().filter_map(|item| item.bar.as_ref())) {
             result.height = result.height.max(bar.y + bar.height);
         }
         result
@@ -739,7 +813,7 @@ impl Layout {
     /// to whole pixels. Rounding the final positions instead would leave some
     /// text a pixel or two away from where the mod draws it.
     pub fn to_pixels(&self, scale: f64) -> Self {
-        if self.column {
+        if self.column || self.mode == LayoutMode::Custom {
             return self.column_to_pixels(scale);
         }
         let px = |value: f64| (value * scale).round();
@@ -823,10 +897,11 @@ pub(crate) mod tests {
     /// Every character six pixels wide and lines fifteen high.
     pub(crate) fn font(settings: &Settings) -> FontMetrics {
         FontMetrics::measure(
-            settings.network_bits(),
+            settings,
             &CapacityBudgets {
                 ram: "23.7/24G".into(),
                 vram: "7.7/7.7G".into(),
+                ..CapacityBudgets::default()
             },
             |text, _| (text.chars().count() as f64 * 6.0, 15.0),
         )

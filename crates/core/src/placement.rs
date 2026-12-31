@@ -3,6 +3,7 @@
 //! Positions run along the taskbar: from the left on a horizontal one, and from
 //! the top on one at the side of the screen.
 
+use crate::flow::Reduction;
 use crate::layout::{FontMetrics, Layout, Processors, CPU, GPU, ROW_HEIGHT, TEMP_WIDTH};
 use crate::settings::{LayoutMode, Place, Settings, WidthMode};
 
@@ -288,7 +289,9 @@ pub fn resolve(
     preferred: Preferred,
     font: &FontMetrics,
 ) -> Option<Placement> {
-    if taskbar.vertical {
+    if settings.preferred_layout == LayoutMode::Custom {
+        resolve_items(settings, taskbar, preferred, font)
+    } else if taskbar.vertical {
         resolve_column(settings, taskbar, preferred, font)
     } else {
         resolve_rows(settings, taskbar, preferred, font)
@@ -320,8 +323,10 @@ pub fn step(
 }
 
 fn modes(preferred: LayoutMode) -> &'static [LayoutMode] {
-    use LayoutMode::{CompactOneRow, CompactTwoRows, Full, NoGraphs};
+    use LayoutMode::{CompactOneRow, CompactTwoRows, Custom, Full, NoGraphs};
     match preferred {
+        // Has its own way of leaving things out.
+        Custom => &[],
         Full => &[Full, NoGraphs, CompactTwoRows, CompactOneRow],
         NoGraphs => &[NoGraphs, CompactTwoRows, CompactOneRow],
         CompactTwoRows => &[CompactTwoRows, CompactOneRow],
@@ -450,6 +455,56 @@ fn resolve_column(
     })
 }
 
+/// The custom layout with as much in it as fits. Slightly smaller text comes
+/// before leaving out something that was chosen on purpose.
+fn resolve_items(
+    settings: &Settings,
+    taskbar: &Taskbar,
+    preferred: Preferred,
+    font: &FontMetrics,
+) -> Option<Placement> {
+    let smallest = (MINIMUM_FONT / f64::from(settings.font_size)).min(1.0);
+    let scales = [1.0, 0.92, 0.85].map(|scale: f64| scale.max(smallest));
+    if taskbar.vertical {
+        return scales.into_iter().chain([smallest]).find_map(|scale| {
+            let layout = Layout::stack(settings, font, taskbar.thickness / scale)?;
+            let position = position_for(taskbar, preferred, layout.height * scale, 1.0)?;
+            Some(Placement {
+                position,
+                layout,
+                scale,
+            })
+        });
+    }
+    let own = Some(f64::from(settings.width));
+    let (width, exact) = match settings.width_mode {
+        WidthMode::Custom => (own, false),
+        WidthMode::Content => (None, false),
+        WidthMode::MatchTray => match width_of_tray(settings, taskbar) {
+            Some(width) => (Some(width + f64::from(settings.match_adjust)), true),
+            None => (own, false),
+        },
+    };
+    if width.is_some_and(|width| width <= 0.0) {
+        return None;
+    }
+    let attempt = |reduction: Reduction, scale: f64| {
+        let room = (taskbar.thickness / scale, width.map(|width| width / scale));
+        let layout = Layout::flow(settings, font, reduction, room, exact)?;
+        let position = position_for(taskbar, preferred, layout.width * scale, 1.0)?;
+        Some(Placement {
+            position,
+            layout,
+            scale,
+        })
+    };
+    let reductions = Reduction::all(settings);
+    reductions
+        .iter()
+        .find_map(|reduction| scales.iter().find_map(|scale| attempt(*reduction, *scale)))
+        .or_else(|| attempt(*reductions.last()?, smallest))
+}
+
 fn fits_fixed_cells(layout: &Layout, font: &FontMetrics) -> bool {
     font.text_height <= ROW_HEIGHT
         && (0..12).all(|index| {
@@ -522,6 +577,36 @@ mod tests {
         );
         assert_eq!(placement.scale, 1.0);
         assert!(placement.layout.fixed);
+    }
+
+    #[test]
+    fn custom_items_give_way_step_by_step() {
+        let settings = |width| Settings {
+            preferred_layout: LayoutMode::Custom,
+            width,
+            ..Settings::default()
+        };
+        let place = |width, taskbar: &Taskbar| {
+            let settings = settings(width);
+            let font = crate::flow::tests::font(&settings);
+            resolve(&settings, taskbar, at(10.0), &font)
+        };
+        let taskbar = real_taskbar();
+        let wide = place(410, &taskbar).unwrap();
+        assert_eq!((wide.position.length, wide.layout.items.len()), (410.0, 4));
+        assert!(wide.layout.items[0].graph.is_some());
+        let narrow = place(200, &taskbar).unwrap();
+        assert!(narrow.position.length <= 200.0 && narrow.layout.items[0].graph.is_none());
+        let tiny = place(50, &taskbar).unwrap();
+        assert!(tiny.position.length <= 50.0 && tiny.layout.items.len() < 4);
+        assert!(place(0, &taskbar).is_none());
+        // Without room for all of it, the taskbar decides.
+        let full = place(410, &bar(300.0, 48.0, &[])).unwrap();
+        assert!(full.position.length <= 288.0);
+        let mut side = bar(1000.0, 60.0, &[]);
+        side.vertical = true;
+        let side = place(410, &side).unwrap();
+        assert_eq!(side.layout.items.len(), 4);
     }
 
     #[test]

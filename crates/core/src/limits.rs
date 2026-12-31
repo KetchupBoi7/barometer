@@ -1,6 +1,6 @@
 //! What each number may be. The settings file and the settings window share
-//! these, so they can't disagree. The values are the original mod's, except for
-//! the width: the mod stops at 330.
+//! these, so they can't disagree. The mod's own settings have its values, except
+//! for the width, which stops at 330 there, and the font size, which ends at 13.
 
 use std::ops::RangeInclusive;
 
@@ -17,8 +17,17 @@ pub const LEFT_OFFSET: Range = 0..=i32::MAX;
 pub const MONITOR: Range = 1..=32;
 pub const UPDATE_INTERVAL: Range = 1..=10;
 pub const HISTORY_SECONDS: Range = 15..=180;
-pub const FONT_SIZE: Range = 9..=13;
+pub const FONT_SIZE: Range = 9..=24;
 pub const TEXT_OPACITY: Range = 0..=100;
+pub const ITEM_ROWS: Range = 1..=2;
+pub const VIEW_RESET: Range = 0..=600;
+pub const CORNER_RADIUS: Range = 0..=20;
+pub const HIDE_IDLE: Range = 0..=120;
+pub const SCRIPT_SECONDS: Range = 5..=3600;
+pub const SNOOZE: Range = 5..=1440;
+pub const RECORD_DAYS: Range = 0..=30;
+/// Lower ones belong to the system.
+pub const PORT: Range = 1024..=65535;
 
 pub const CPU_TEMPERATURE: AlertLimits = AlertLimits::new(40..=95, 105);
 pub const GPU_TEMPERATURE: AlertLimits = AlertLimits::new(40..=105, 115);

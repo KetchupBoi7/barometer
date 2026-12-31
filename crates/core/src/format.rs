@@ -1,6 +1,8 @@
 //! Text shown in the widget. Independent of the system locale.
 
+use crate::lang::tr;
 use crate::metrics::Memory;
+use crate::reading::{Group, Kind, Reading, Value};
 
 pub const NO_PERCENT: &str = "--%";
 pub const NO_CAPACITY: &str = "--/--G";
@@ -9,6 +11,26 @@ pub const BYTE_UNITS: [&str; 3] = [" KB/s", " MB/s", " GB/s"];
 pub const BIT_UNITS: [&str; 3] = [" Kbps", " Mbps", " Gbps"];
 /// For narrow taskbars, where the unit itself has no room.
 pub const SHORT_UNITS: [&str; 3] = ["K", "M", "G"];
+
+/// How numbers are written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Units {
+    pub fahrenheit: bool,
+    /// One digit after the point for percentages, degrees and watts.
+    pub decimals: bool,
+    /// Network speed in bits.
+    pub bits: bool,
+}
+
+impl Units {
+    pub fn degrees(self, celsius: f64) -> f64 {
+        if self.fahrenheit {
+            celsius * 1.8 + 32.0
+        } else {
+            celsius
+        }
+    }
+}
 
 fn fixed(value: f64, decimals: bool) -> String {
     // Halves round away from zero, unlike `format!`.
@@ -21,15 +43,131 @@ fn fixed(value: f64, decimals: bool) -> String {
     }
 }
 
-pub fn percent(value: Option<f64>) -> String {
+pub fn percent(value: Option<f64>, units: Units) -> String {
     value.map_or_else(
         || NO_PERCENT.into(),
-        |v| format!("{:.0}%", v.clamp(0.0, 100.0)),
+        |v| format!("{:.*}%", usize::from(units.decimals), v.clamp(0.0, 100.0)),
     )
 }
 
-pub fn temperature(value: Option<f64>) -> String {
-    value.map_or_else(|| "--°C".into(), |v| format!("{}°C", fixed(v, false)))
+/// From degrees Celsius.
+pub fn temperature(value: Option<f64>, units: Units) -> String {
+    let unit = if units.fahrenheit { 'F' } else { 'C' };
+    value.map_or_else(
+        || format!("--°{unit}"),
+        |v| format!("{}°{unit}", fixed(units.degrees(v), units.decimals)),
+    )
+}
+
+/// Such as `512 MB`, `12.3 GB` or `1.8 TB`.
+pub fn size(gib: f64) -> String {
+    match gib.abs() {
+        size if size < 0.995 => format!("{} MB", fixed(gib * 1024.0, false)),
+        size if size < 99.95 => format!("{} GB", fixed(gib, true)),
+        size if size < 999.5 => format!("{} GB", fixed(gib, false)),
+        _ => format!("{} TB", fixed(gib / 1024.0, true)),
+    }
+}
+
+/// Such as `3:05` for hours and minutes, or `2d 5h`.
+pub fn duration(seconds: f64) -> String {
+    let minutes = (seconds.max(0.0) / 60.0) as u64;
+    let (days, hours) = (minutes / 1440, minutes / 60 % 24);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else {
+        format!("{hours}:{:02}", minutes % 60)
+    }
+}
+
+/// A number whose size isn't known beforehand, with three digits or so.
+fn other(number: f64, unit: &str) -> String {
+    let number = match number.abs() {
+        size if size < 9.995 => format!("{number:.2}"),
+        size if size < 99.95 => format!("{number:.1}"),
+        _ => format!("{number:.0}"),
+    };
+    if unit.is_empty() || unit == "%" || unit.starts_with('°') {
+        format!("{number}{unit}")
+    } else {
+        format!("{number} {unit}")
+    }
+}
+
+/// Any reading, in the form that the widget shows. `None` is unavailable.
+pub fn value(reading: Reading, value: Option<&Value>, units: Units) -> String {
+    let kind = value.and_then(|v| v.kind).unwrap_or(reading.kind());
+    let number = value.map(|v| v.number).filter(|n| n.is_finite());
+    match kind {
+        Kind::Percent | Kind::Memory => return percent(number, units),
+        Kind::Temperature => return temperature(number, units),
+        Kind::Extra => return String::new(),
+        _ => {}
+    }
+    let (Some(value), Some(number)) = (value, number) else {
+        return "--".into();
+    };
+    match kind {
+        // Always gigahertz, so that the width stays the same.
+        Kind::Frequency => format!("{:.2} GHz", number / 1000.0),
+        Kind::Power => format!("{} W", fixed(number, units.decimals)),
+        Kind::Size => size(number),
+        Kind::Rate => {
+            let bits = units.bits && reading.about().group == Group::Network;
+            network_rate(Some(number), bits, false)
+        }
+        Kind::Fan => format!("{number:.0} rpm"),
+        Kind::Frames => format!("{number:.0}"),
+        Kind::Delay => format!("{number:.0} ms"),
+        Kind::Duration => duration(number),
+        Kind::Flag => tr(if value.is_on() { "on" } else { "off" }).into(),
+        Kind::Text => value.text.clone(),
+        Kind::Other => other(number, &value.unit),
+        Kind::Percent | Kind::Memory | Kind::Temperature | Kind::Extra => String::new(),
+    }
+}
+
+/// Texts to reserve room for, with every digit written as 8, so changing
+/// readings never move the columns.
+pub fn widest(reading: Reading, now: Option<&Value>, units: Units) -> Vec<String> {
+    let kind = now.and_then(|v| v.kind).unwrap_or(reading.kind());
+    let list = |texts: &[&str]| texts.iter().map(ToString::to_string).collect();
+    match kind {
+        Kind::Percent | Kind::Memory => list(if units.decimals {
+            &["100.0%", "88.8%"]
+        } else {
+            &["100%", "88%"]
+        }),
+        Kind::Temperature => list(match (units.fahrenheit, units.decimals) {
+            (false, false) => &["188°C"],
+            (false, true) => &["188.8°C"],
+            (true, false) => &["888°F"],
+            (true, true) => &["888.8°F"],
+        }),
+        Kind::Frequency => list(&["8.88 GHz"]),
+        Kind::Power if units.decimals => list(&["888.8 W", "-88.8 W"]),
+        Kind::Power => list(&["888 W", "-88 W"]),
+        Kind::Size => list(&["888 MB", "88.8 GB", "888 GB", "8.8 TB"]),
+        Kind::Rate => {
+            let bits = units.bits && reading.about().group == Group::Network;
+            let names = if bits { BIT_UNITS } else { BYTE_UNITS };
+            let rates = names.map(|unit| [format!("888{unit}"), format!("8.8{unit}")]);
+            rates.into_iter().flatten().collect()
+        }
+        Kind::Fan => list(&["8888 rpm"]),
+        Kind::Frames => list(&["888"]),
+        Kind::Delay => list(&["888 ms"]),
+        Kind::Duration => list(&["88:88", "88d 88h"]),
+        Kind::Flag => list(&[tr("on"), tr("off")]),
+        Kind::Text | Kind::Other => {
+            let text = value(reading, now, units);
+            vec![text
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '8' } else { c })
+                .collect()]
+        }
+        Kind::Extra => Vec::new(),
+    }
 }
 
 /// Used and total memory, such as `14.5/24G`.
@@ -101,18 +239,87 @@ mod tests {
 
     #[test]
     fn percentages_are_clamped() {
-        assert_eq!(percent(Some(9.4)), "9%");
-        assert_eq!(percent(Some(-3.0)), "0%");
-        assert_eq!(percent(Some(250.0)), "100%");
-        assert_eq!(percent(None), "--%");
+        let plain = Units::default();
+        assert_eq!(percent(Some(9.4), plain), "9%");
+        assert_eq!(percent(Some(-3.0), plain), "0%");
+        assert_eq!(percent(Some(250.0), plain), "100%");
+        assert_eq!(percent(None, plain), "--%");
+        let exact = Units {
+            decimals: true,
+            ..plain
+        };
+        assert_eq!(percent(Some(9.44), exact), "9.4%");
     }
 
     #[test]
     fn temperatures() {
-        assert_eq!(temperature(Some(41.5)), "42°C");
-        assert_eq!(temperature(Some(-0.4)), "0°C");
-        assert_eq!(temperature(Some(-12.0)), "-12°C");
-        assert_eq!(temperature(None), "--°C");
+        let plain = Units::default();
+        assert_eq!(temperature(Some(41.5), plain), "42°C");
+        assert_eq!(temperature(Some(-0.4), plain), "0°C");
+        assert_eq!(temperature(Some(-12.0), plain), "-12°C");
+        assert_eq!(temperature(None, plain), "--°C");
+        let american = Units {
+            fahrenheit: true,
+            decimals: true,
+            ..plain
+        };
+        assert_eq!(temperature(Some(41.5), american), "106.7°F");
+        assert_eq!(temperature(None, american), "--°F");
+    }
+
+    #[test]
+    fn every_kind_of_reading() {
+        let units = Units::default();
+        let text = |reading, number| value(reading, Some(&Value::number(number)), units);
+        assert_eq!(text(Reading::CpuUse, 12.0), "12%");
+        assert_eq!(text(Reading::CpuSpeed, 4349.0), "4.35 GHz");
+        assert_eq!(text(Reading::CpuPower, 16.2), "16 W");
+        assert_eq!(text(Reading::BatteryPower, -8.0), "-8 W");
+        assert_eq!(text(Reading::RamFree, 0.5), "512 MB");
+        assert_eq!(text(Reading::DiskFree, 381.4), "381 GB");
+        assert_eq!(text(Reading::DiskFree, 1862.0), "1.8 TB");
+        assert_eq!(text(Reading::DiskRead, 1536.0 * 1024.0), "1.5 MB/s");
+        assert_eq!(text(Reading::Fan, 1450.4), "1450 rpm");
+        assert_eq!(text(Reading::Fps, 143.7), "144");
+        assert_eq!(text(Reading::Ping, 23.0), "23 ms");
+        assert_eq!(text(Reading::BatteryTime, 11_100.0), "3:05");
+        assert_eq!(text(Reading::Uptime, 190_000.0), "2d 4h");
+        assert_eq!(text(Reading::Vpn, 1.0), "on");
+        assert_eq!(value(Reading::CpuSpeed, None, units), "--");
+        let volts = Value {
+            unit: "V".into(),
+            ..Value::number(1.2)
+        };
+        assert_eq!(value(Reading::Sensor, Some(&volts), units), "1.20 V");
+        // Only the network can be shown in bits.
+        let bits = Units {
+            bits: true,
+            ..units
+        };
+        let rate = Value::number(125_000.0);
+        assert_eq!(value(Reading::NetDown, Some(&rate), bits), "1.0 Mbps");
+        assert_eq!(value(Reading::DiskRead, Some(&rate), bits), "122 KB/s");
+    }
+
+    #[test]
+    fn reserves_room_for_the_longest_text() {
+        let units = Units::default();
+        for (reading, number) in [
+            (Reading::CpuUse, 100.0),
+            (Reading::CpuTemp, 104.0),
+            (Reading::CpuSpeed, 5600.0),
+            (Reading::DiskFree, 999.0),
+            (Reading::DiskFree, 9000.0),
+            (Reading::NetUp, 1e9),
+            (Reading::Uptime, 8_000_000.0),
+        ] {
+            let text = value(reading, Some(&Value::number(number)), units);
+            let room = widest(reading, None, units);
+            let longest = room.iter().map(|t| t.chars().count()).max();
+            assert!(longest >= Some(text.chars().count()), "{text} in {room:?}");
+        }
+        let song = Value::text("Track 7");
+        assert_eq!(widest(Reading::Song, Some(&song), units), ["Track 8"]);
     }
 
     #[test]
