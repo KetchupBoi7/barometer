@@ -427,6 +427,7 @@ pub fn run(path: PathBuf) -> Result<()> {
         let tray = Tray::start(link.clone(), path.clone());
         let panel = Panel::start(link);
         crate::watcher::start(path.clone(), tray.link());
+        crate::sync::start(path.clone(), tray.link());
         let mut widget = Widget {
             state: WidgetState::default(),
             renderer: Renderer::new()?,

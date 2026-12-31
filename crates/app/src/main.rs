@@ -28,6 +28,7 @@ mod sensors;
 mod settings_window;
 mod startup;
 mod store;
+mod sync;
 mod taskbar;
 mod tray;
 mod update;
@@ -106,6 +107,11 @@ fn show_widget(config: &Path) -> Result<(), String> {
     }
     update::clean_up();
     install::refresh_version();
+    if !config.exists() && !store::load_notes(config).welcomed {
+        // Only once, also if nobody presses anything there.
+        let _ = store::change_notes(config, |notes| notes.welcomed = true);
+        let _ = settings_window::open(config, Some("welcome"));
+    }
     widget::run(config.into()).map_err(|error| error.to_string())
 }
 

@@ -26,6 +26,10 @@ pub struct Notes {
     pub version: String,
     /// The profile chosen in the menu, if any.
     pub profile: String,
+    /// The folder that keeps the settings of several PCs the same, and the
+    /// fingerprint of what all of them had last.
+    pub sync_folder: String,
+    pub synced: String,
     /// Graphics cards, and when each was last there.
     pub cards: BTreeMap<String, String>,
 }

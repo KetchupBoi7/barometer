@@ -76,7 +76,7 @@ impl Drop for Lock {
 }
 
 /// Replaces the file in one step, so it is never left half written.
-fn replace(path: &Path, text: &str) -> Result<()> {
+pub fn replace(path: &Path, text: &str) -> Result<()> {
     let _lock = Lock::take();
     let folder = path
         .parent()
@@ -107,10 +107,23 @@ pub fn change(path: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
 /// Keeps the settings of the last days in which something changed, one file for
 /// each day.
 fn keep_older(path: &Path) {
-    const KEPT: usize = 5;
     let folder = backup_folder(path);
     let copy = folder.join(format!("{}.toml", crate::clock::now().date()));
-    if !path.exists() || copy.exists() || std::fs::create_dir_all(&folder).is_err() {
+    if !copy.exists() {
+        keep_as(path, &copy);
+    }
+}
+
+/// Keeps the settings as they are now, before something replaces all of them.
+/// The day and the reason become the name.
+pub fn keep_copy(path: &Path, reason: &str) {
+    let name = format!("{} {reason}.toml", crate::clock::now().date());
+    keep_as(path, &backup_folder(path).join(name));
+}
+
+fn keep_as(path: &Path, copy: &Path) {
+    const KEPT: usize = 7;
+    if !path.exists() || std::fs::create_dir_all(backup_folder(path)).is_err() {
         return;
     }
     // Without a backup, saving still matters more.

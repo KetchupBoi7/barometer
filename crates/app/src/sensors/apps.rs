@@ -41,7 +41,7 @@ impl Apps {
             let used = before.as_ref().and_then(|(time, times)| {
                 let seconds = now.saturating_duration_since(*time).as_secs_f64();
                 let ticks = process.time.checked_sub(*times.get(&process.id)?)?;
-                (seconds > 0.1).then(|| ticks as f64 / 1e7 / seconds / processors * 100.0)
+                (seconds > 0.1).then_some(ticks as f64 / 1e7 / seconds / processors * 100.0)
             });
             let app = apps.entry(process.name.clone()).or_insert_with(|| App {
                 name: process.name,
@@ -70,6 +70,13 @@ pub fn running(names: &[&'static str]) -> Vec<&'static str> {
 pub fn running_now(name: &str) -> bool {
     let processes = list(&mut Vec::new());
     processes.iter().any(|p| p.name.eq_ignore_ascii_case(name))
+}
+
+/// The processor time of one process in seconds, and its memory in GiB.
+pub fn usage(process: u32) -> Option<(f64, f64)> {
+    let processes = list(&mut Vec::new());
+    let found = processes.iter().find(|p| p.id == process as usize)?;
+    Some((found.time as f64 / 1e7, found.memory as f64 / GIB))
 }
 
 fn list(buffer: &mut Vec<u64>) -> Vec<Process> {
@@ -159,6 +166,9 @@ mod tests {
         assert!(app.cpu > 0.1 && app.cpu <= 101.0, "{app:?}");
         assert!(app.memory > 0.0 && app.memory < 4.0, "{app:?}");
         assert!(running_now(&own));
+        let (seconds, memory) = usage(std::process::id()).unwrap();
+        assert!(seconds > 0.1 && memory > 0.0 && memory < 4.0);
+        assert!(usage(u32::MAX).is_none());
         assert!(running(&["there is no such program"]).is_empty());
     }
 }

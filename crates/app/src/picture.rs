@@ -1,13 +1,16 @@
 //! A picture of the widget without a window, for the preview and for other
 //! programs.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::Result;
 
 use barometer_core::color::{Palette, Theme};
-use barometer_core::layout::{CapacityBudgets, FontMetrics};
+use barometer_core::lang::tr;
+use barometer_core::layout::{CapacityBudgets, FontMetrics, Rect};
+use barometer_core::metrics::{Memory, Network, Snapshot};
 use barometer_core::placement::{self, Preferred, Spot, Taskbar};
+use barometer_core::reading::{Kind, Reading, Slot, Value};
 use barometer_core::settings::{LayoutMode, Settings};
 use barometer_core::state::WidgetState;
 
@@ -38,6 +41,8 @@ pub struct Picture {
     pub rgba: Vec<u8>,
     /// What can be read in it.
     pub words: String,
+    /// Where each item of the custom layout is, by its number in the settings.
+    pub items: Vec<(usize, Rect)>,
 }
 
 pub struct Painter {
@@ -97,8 +102,87 @@ impl Painter {
             height: surface.height as u32,
             rgba: surface.rgba(),
             words: words.join(" "),
+            items: layout.items.iter().map(|i| (i.index, i.area)).collect(),
         }))
     }
+}
+
+/// Made-up readings of an ordinary afternoon, for showing what a look is like.
+pub fn example(settings: &Settings, end: Instant) -> WidgetState {
+    let mut state = WidgetState::default();
+    let seconds = settings.history_seconds.max(1) as u64;
+    let step = settings.update_interval.max(1) as u64;
+    for ago in (0..=seconds / step).rev() {
+        let time = end - Duration::from_secs(ago * step);
+        // Two waves that don't fit together look like real work.
+        let at = (seconds - ago * step) as f64;
+        let wave = |slow: f64, fast: f64| (at / slow).sin() * 0.6 + (at / fast).sin() * 0.4;
+        let cpu = 38.0 + 24.0 * wave(9.0, 2.3);
+        let gpu = 57.0 + 21.0 * wave(13.0, 3.1);
+        let memory = |percent: f64, total_gib: f64| Memory {
+            percent,
+            used_gib: total_gib * percent / 100.0,
+            total_gib,
+        };
+        let mut snapshot = Snapshot {
+            cpu: Some(cpu),
+            gpu: Some(gpu),
+            ram: Some(memory(47.0, 32.0)),
+            vram: Some(memory(28.0, 8.0)),
+            network: Some(Network {
+                down: 2.4e6 * (1.2 + wave(5.0, 1.7)),
+                up: 0.3e6 * (1.2 + wave(4.0, 1.9)),
+            }),
+            cpu_temp: Some(61.0),
+            gpu_temp: Some(56.0),
+            ..Snapshot::empty(time)
+        };
+        for slot in settings.wanted() {
+            snapshot
+                .more
+                .insert(slot.clone(), Ok(example_value(&slot, wave(7.0, 2.1))));
+        }
+        state.push(snapshot, settings);
+    }
+    state
+}
+
+/// `wave` goes from -1 to 1.
+fn example_value(slot: &Slot, wave: f64) -> Value {
+    let mut value = Value::number(match slot.reading.kind() {
+        Kind::Percent => 45.0 + 25.0 * wave,
+        Kind::Temperature => 52.0,
+        Kind::Frequency => 4200.0 + 600.0 * wave,
+        Kind::Power => 48.0 + 12.0 * wave,
+        Kind::Memory => 63.0,
+        Kind::Size => 212.0,
+        Kind::Rate => 3.2e6 * (1.2 + wave),
+        Kind::Fan => 1840.0,
+        Kind::Frames => 118.0 + 9.0 * wave,
+        Kind::Delay => 14.0 + 3.0 * wave,
+        Kind::Duration => 3.0 * 3600.0,
+        Kind::Flag | Kind::Text | Kind::Other | Kind::Extra => 0.0,
+    });
+    match slot.reading {
+        Reading::CpuCores => {
+            value.parts = (0..12)
+                .map(|core| (45.0 + 40.0 * (f64::from(core) * 1.7 + wave).sin()) as f32)
+                .collect();
+        }
+        Reading::Song => value.text = "Clair de Lune".into(),
+        Reading::PowerMode => value.text = tr("Balanced").into(),
+        Reading::Script => value.text = "21\u{B0} \u{2600}".into(),
+        Reading::TopApp | Reading::TopMemoryApp => value.text = "Photos".into(),
+        _ => {}
+    }
+    if slot.reading.kind() == Kind::Memory {
+        value.amount = Some(Memory {
+            percent: value.number,
+            used_gib: 644.0,
+            total_gib: 1023.0,
+        });
+    }
+    value
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Looking for a new version and installing it, away from the window's thread.
+//! Looking for versions and installing one, away from the window's thread.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,37 +8,54 @@ use std::thread::JoinHandle;
 
 use eframe::egui::Context;
 
+use barometer_core::version::Version;
+
 use crate::update::{self, Release};
+use crate::{clock, store};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stage {
     /// Nobody asked yet.
     Idle,
     Checking,
-    Newest,
-    Available(Release),
+    /// The list is there.
+    Listed,
     /// How much of the download is done, up to 1.0.
-    Installing(f32),
+    Installing(Version, f32),
+    /// Waits for the next start of barometer.
+    Prepared(Version),
     Installed,
     Failed(String),
 }
 
+enum News {
+    Stage(Stage),
+    Releases(Vec<Release>),
+}
+
+type Teller<'a> = &'a dyn Fn(News);
+
 pub struct Updater {
     pub stage: Stage,
+    /// Every version there is, the newest first.
+    pub releases: Vec<Release>,
     /// The file to replace. Asked for early: an update renames it.
     program: PathBuf,
-    news: Receiver<Stage>,
-    sender: Sender<Stage>,
+    config: PathBuf,
+    news: Receiver<News>,
+    sender: Sender<News>,
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Updater {
-    pub fn new(program: PathBuf) -> Self {
+    pub fn new(program: PathBuf, config: PathBuf) -> Self {
         let (sender, news) = mpsc::channel();
         Self {
             stage: Stage::Idle,
+            releases: Vec::new(),
             program,
+            config,
             news,
             sender,
             stopped: Arc::default(),
@@ -46,24 +63,47 @@ impl Updater {
         }
     }
 
+    /// The tool that has to do it instead, if one installed barometer.
+    pub fn manager(&self) -> Option<&'static str> {
+        update::manager(&self.program)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Checking | Stage::Installing(..) | Stage::Installed
+        )
+    }
+
     /// Takes in what happened since the last call.
     pub fn follow(&mut self) {
-        if let Some(stage) = self.news.try_iter().last() {
-            self.stage = stage;
+        while let Ok(news) = self.news.try_recv() {
+            match news {
+                News::Stage(stage) => self.stage = stage,
+                News::Releases(releases) => {
+                    self.releases = releases;
+                    self.stage = Stage::Listed;
+                }
+            }
         }
     }
 
     pub fn check(&mut self, ctx: &Context) {
         self.stage = Stage::Checking;
-        self.start(ctx, |tell| match update::check() {
-            Ok(Some(release)) => tell(Stage::Available(release)),
-            Ok(None) => tell(Stage::Newest),
-            Err(problem) => tell(Stage::Failed(problem)),
+        let config = self.config.clone();
+        self.start(ctx, move |tell| match update::releases() {
+            Ok(releases) => {
+                let now = clock::now().to_string();
+                let _ = store::change_notes(&config, |notes| notes.last_check = now);
+                tell(News::Releases(releases));
+            }
+            Err(problem) => tell(News::Stage(Stage::Failed(problem))),
         });
     }
 
     pub fn install(&mut self, ctx: &Context, release: Release) {
-        self.stage = Stage::Installing(0.0);
+        let version = release.version;
+        self.stage = Stage::Installing(version, 0.0);
         let (program, stopped) = (self.program.clone(), self.stopped.clone());
         self.start(ctx, move |tell| {
             let mut shown = 0;
@@ -71,23 +111,48 @@ impl Updater {
                 let percent = (done * 100.0) as i32;
                 if percent != shown {
                     shown = percent;
-                    tell(Stage::Installing(done));
+                    tell(News::Stage(Stage::Installing(version, done)));
                 }
                 !stopped.load(Ordering::Relaxed)
             });
-            tell(match result {
+            tell(News::Stage(match result {
                 Ok(()) => Stage::Installed,
                 Err(problem) => Stage::Failed(problem),
-            });
+            }));
         });
     }
 
-    fn start(&mut self, ctx: &Context, work: impl FnOnce(&dyn Fn(Stage)) + Send + 'static) {
+    /// Fetches it now, and lets it take over when barometer starts again.
+    pub fn prepare(&mut self, ctx: &Context, release: Release) {
+        let version = release.version;
+        self.stage = Stage::Installing(version, 0.0);
+        let (program, config) = (self.program.clone(), self.config.clone());
+        self.start(ctx, move |tell| {
+            let result = update::prepare(&release, &program, &config);
+            tell(News::Stage(match result {
+                Ok(()) => Stage::Prepared(version),
+                Err(problem) => Stage::Failed(problem),
+            }));
+        });
+    }
+
+    pub fn install_file(&mut self, ctx: &Context, file: PathBuf) {
+        self.stage = Stage::Checking;
+        let program = self.program.clone();
+        self.start(ctx, move |tell| {
+            tell(News::Stage(match update::install_file(&file, &program) {
+                Ok(_) => Stage::Installed,
+                Err(problem) => Stage::Failed(problem),
+            }));
+        });
+    }
+
+    fn start(&mut self, ctx: &Context, work: impl FnOnce(Teller) + Send + 'static) {
         let (sender, ctx) = (self.sender.clone(), ctx.clone());
         self.thread = Some(std::thread::spawn(move || {
-            work(&|stage| {
+            work(&|news| {
                 // Fails only after the window closed.
-                let _ = sender.send(stage);
+                let _ = sender.send(news);
                 ctx.request_repaint();
             });
         }));
@@ -97,7 +162,7 @@ impl Updater {
     /// half done.
     pub fn finish(&mut self) {
         self.stopped.store(true, Ordering::Relaxed);
-        if matches!(self.stage, Stage::Installing(_)) {
+        if matches!(self.stage, Stage::Installing(..)) {
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
             }

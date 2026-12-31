@@ -34,7 +34,8 @@ pub struct Rule {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub source: String,
     pub when: When,
-    /// In the reading's own unit. Not used for something that is on or off.
+    /// In the reading's own unit, but in MB/s for speeds and in minutes for
+    /// times. Not used for something that is on or off.
     pub value: i32,
     /// How long it has to last.
     pub seconds: i32,
@@ -101,11 +102,21 @@ impl Rule {
         self.value = self.value.clamp(0, 1_000_000);
     }
 
+    /// What a value is compared with.
+    fn limit(&self) -> f64 {
+        let factor = match self.reading.kind() {
+            Kind::Rate => 1024.0 * 1024.0,
+            Kind::Duration => 60.0,
+            _ => 1.0,
+        };
+        f64::from(self.value) * factor
+    }
+
     /// Such as `Processor temperature above 95°C for 30 s`.
     pub fn describe(&self, settings: &Settings) -> String {
         let title = tr(self.reading.about().title);
         let limit = || {
-            let value = Value::number(f64::from(self.value));
+            let value = Value::number(self.limit());
             format::value(self.reading, Some(&value), settings.units())
         };
         let what = match self.when {
@@ -123,7 +134,7 @@ impl Rule {
 
     /// Whether the value breaks the rule, or still does if it did before.
     fn applies(&self, value: &Value, active: bool) -> bool {
-        let limit = f64::from(self.value);
+        let limit = self.limit();
         let margin = if !active {
             0.0
         } else if self.reading.top().is_some() {

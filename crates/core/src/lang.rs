@@ -70,15 +70,36 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
 
 /// The text in the chosen language, or the English one if nobody translated it.
 pub fn tr(english: &str) -> &str {
+    #[cfg(debug_assertions)]
+    missing::note(english);
     if chosen() != Language::Ukrainian {
         return english;
     }
     table().get(english).copied().unwrap_or(english)
 }
 
-/// Whether there is a translation, for finding texts that have none.
-pub fn is_translated(english: &str) -> bool {
-    table().contains_key(english)
+/// Collects the texts that were shown and have no translation. The tests show
+/// everything there is, so that none is forgotten.
+#[cfg(debug_assertions)]
+pub mod missing {
+    use std::collections::BTreeSet;
+    use std::sync::{Mutex, PoisonError};
+
+    static TEXTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+    pub(super) fn note(english: &str) {
+        // An arrow or a number is the same everywhere.
+        let has_words = english.bytes().any(|byte| byte.is_ascii_lowercase());
+        if has_words && !super::table().contains_key(english) {
+            let mut texts = TEXTS.lock().unwrap_or_else(PoisonError::into_inner);
+            texts.insert(english.to_owned());
+        }
+    }
+
+    pub fn texts() -> Vec<String> {
+        let texts = TEXTS.lock().unwrap_or_else(PoisonError::into_inner);
+        texts.iter().cloned().collect()
+    }
 }
 
 /// Puts the values in place of each `{}`.

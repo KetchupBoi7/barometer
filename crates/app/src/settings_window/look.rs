@@ -1,4 +1,5 @@
-//! Fonts and colours that match Windows 11's own Settings app.
+//! Fonts and colours that match Windows 11's own Settings app, also in high
+//! contrast and with larger text.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -10,7 +11,12 @@ use eframe::egui::{
 };
 
 use barometer_core::color::Color;
+use windows::Win32::Graphics::Gdi::{
+    GetSysColor, COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW,
+    COLOR_WINDOWTEXT, SYS_COLOR_INDEX,
+};
 
+use crate::registry::Key;
 use crate::taskbar;
 
 pub fn semibold(size: f32) -> FontId {
@@ -25,10 +31,32 @@ pub fn icon(size: f32) -> FontId {
 pub fn apply(ctx: &Context) -> bool {
     let Some(fonts) = fonts() else { return false };
     ctx.set_fonts(fonts);
+    ctx.set_zoom_factor(text_scale());
+    refresh(ctx);
+    true
+}
+
+/// Takes over Windows' colours again, which can change while this is open.
+pub fn refresh(ctx: &Context) {
     let accent = accent();
+    if taskbar::theme().high_contrast.is_some() {
+        let (colors, accent) = Colors::of_high_contrast();
+        for theme in [Theme::Dark, Theme::Light] {
+            ctx.style_mut_of(theme, |style| restyle(style, &colors, accent));
+        }
+        return;
+    }
     ctx.style_mut_of(Theme::Dark, |style| restyle(style, &DARK, accent.0));
     ctx.style_mut_of(Theme::Light, |style| restyle(style, &LIGHT, accent.1));
-    true
+}
+
+/// "Text size" in Windows' accessibility settings. All of the window grows with
+/// it, so that nothing is cut off.
+fn text_scale() -> f32 {
+    let percent = Key::user("Software\\Microsoft\\Accessibility")
+        .and_then(|key| key.number("TextScaleFactor"))
+        .unwrap_or(100);
+    percent.clamp(100, 225) as f32 / 100.0
 }
 
 fn fonts() -> Option<FontDefinitions> {
@@ -97,6 +125,31 @@ struct Colors {
     on_accent: Color32,
 }
 
+impl Colors {
+    fn of_high_contrast() -> (Self, Color32) {
+        let color = |index: SYS_COLOR_INDEX| {
+            let [red, green, blue, _] = unsafe { GetSysColor(index) }.to_le_bytes();
+            Color32::from_rgb(red, green, blue)
+        };
+        let (window, text) = (color(COLOR_WINDOW), color(COLOR_WINDOWTEXT));
+        let button = color(COLOR_BTNFACE);
+        let colors = Self {
+            background: window,
+            card: window,
+            border: text,
+            text,
+            secondary: text,
+            control: button,
+            hovered: button,
+            pressed: button,
+            control_border: color(COLOR_BTNTEXT),
+            popup: window,
+            on_accent: color(COLOR_HIGHLIGHTTEXT),
+        };
+        (colors, color(COLOR_HIGHLIGHT))
+    }
+}
+
 const fn gray(level: u8) -> Color32 {
     Color32::from_gray(level)
 }
@@ -128,15 +181,6 @@ const LIGHT: Colors = Colors {
     popup: gray(0xFC),
     on_accent: gray(0xFF),
 };
-
-/// The colour of the window around the cards, for the title bar.
-pub fn background(dark: bool) -> Color32 {
-    if dark {
-        DARK.background
-    } else {
-        LIGHT.background
-    }
-}
 
 /// The user's accent colour, as Windows adjusts it for dark and light mode.
 pub fn accent() -> (Color32, Color32) {

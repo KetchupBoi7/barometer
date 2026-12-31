@@ -34,6 +34,7 @@ pub mod rules;
 pub mod runner;
 pub mod settings;
 pub mod state;
+pub mod sync;
 pub mod themes;
 pub mod version;
 

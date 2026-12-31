@@ -6,6 +6,8 @@ use toml::Table;
 
 use crate::action::Action;
 use crate::clock::{self, Stamp};
+use crate::item::Item;
+use crate::reading::Reading;
 use crate::settings::{Settings, CONTENT_KEYS, LOOK_KEYS, MOUSE_KEYS, PLACE_KEYS};
 use crate::themes;
 
@@ -249,7 +251,7 @@ impl Config {
             for item in items.chain(views) {
                 match item.action() {
                     Some(Action::Run(command)) => commands.push(command),
-                    _ if item.reading == crate::reading::Reading::Script => {
+                    _ if item.reading == Reading::Script => {
                         commands.push(item.source.clone());
                     }
                     _ => {}
@@ -267,6 +269,8 @@ impl Config {
                     commands.push(command.clone());
                 }
             }
+            let sounds = settings.rules.iter().map(|rule| &rule.sound);
+            commands.extend(sounds.filter(|sound| is_far(sound)).cloned());
         };
         collect(&self.base);
         for scope in self.scopes() {
@@ -281,6 +285,47 @@ impl Config {
         commands.dedup();
         commands.retain(|command| !command.is_empty());
         commands
+    }
+
+    /// Takes out everything that would start a program, for settings that come
+    /// from someone else.
+    pub fn drop_commands(&mut self) {
+        let runs = |action: &Action| matches!(action, Action::Run(_));
+        let clean = |settings: &mut Settings| {
+            let stays = |item: &Item| {
+                item.reading != Reading::Script && !item.action().is_some_and(|a| runs(&a))
+            };
+            settings.items.retain(stays);
+            for view in &mut settings.views {
+                view.items.retain(stays);
+            }
+            let clicks = [
+                &mut settings.left_click,
+                &mut settings.double_click,
+                &mut settings.middle_click,
+                &mut settings.right_click,
+            ];
+            let rules = settings.rules.iter_mut().map(|rule| &mut rule.action);
+            for action in clicks.into_iter().chain(rules).filter(|a| runs(a)) {
+                *action = Action::Nothing;
+            }
+            for rule in settings.rules.iter_mut().filter(|r| is_far(&r.sound)) {
+                rule.sound.clear();
+            }
+        };
+        let layers = self.scopes().into_iter().map(|scope| {
+            let mut settings = self.settings(std::slice::from_ref(&scope), None);
+            clean(&mut settings);
+            (scope, settings)
+        });
+        let layers: Vec<_> = layers.collect();
+        clean(&mut self.base);
+        for (scope, settings) in layers {
+            self.store(&scope, &settings);
+        }
+        for profile in self.profiles.iter_mut().filter(|p| runs(&p.action)) {
+            profile.action = Action::Nothing;
+        }
     }
 
     fn scopes(&self) -> Vec<Scope> {
@@ -327,6 +372,12 @@ pub fn allowed(scope: &Scope, key: &str) -> bool {
         .iter()
         .any(|keys| keys.contains(&key)),
     }
+}
+
+/// A file on another PC. Windows signs in there to open it, so it matters whose
+/// PC that is.
+fn is_far(file: &str) -> bool {
+    file.starts_with(r"\\") || file.starts_with("//")
 }
 
 fn is_app(wanted: &str, name: &str) -> bool {
@@ -490,5 +541,39 @@ mod tests {
             ..Profile::default()
         });
         assert_eq!(config.commands(), ["a.exe", "b.cmd", "c.exe"]);
+    }
+
+    #[test]
+    fn takes_out_the_programs_it_would_run() {
+        let run = |name: &str| Action::Run(name.into());
+        let script = Item {
+            source: "b.cmd".into(),
+            ..Item::new(Reading::Script, crate::item::Look::Text)
+        };
+        let mut config = Config::default();
+        config.base.left_click = run("a.exe");
+        config.base.scroll = crate::settings::Scroll::Volume;
+        config.base.items.push(script.clone());
+        config.base.views = crate::item::ready_made_views();
+        config.base.views[0].items.push(script);
+        config.base.rules[0].action = run("d.exe");
+        config.base.rules[0].sound = r"\\there\share\a.wav".into();
+        let widget = Scope::Widget(config.add_widget());
+        let mut settings = config.settings(std::slice::from_ref(&widget), None);
+        settings.middle_click = run("e.exe");
+        settings.font_size = 20;
+        config.store(&widget, &settings);
+        config.profiles.push(Profile {
+            action: run("c.exe"),
+            ..Profile::default()
+        });
+        assert_eq!(config.commands().len(), 6, "{:?}", config.commands());
+        config.drop_commands();
+        assert!(config.commands().is_empty(), "{:?}", config.commands());
+        // Everything else stays.
+        assert_eq!(config.base.scroll, crate::settings::Scroll::Volume);
+        assert_eq!(config.settings(&[widget], None).font_size, 20);
+        let views = crate::item::ready_made_views();
+        assert_eq!(config.base.views, views);
     }
 }

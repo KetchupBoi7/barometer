@@ -42,6 +42,29 @@ pub fn lines(markdown: &str) -> Vec<(Kind, String)> {
     lines
 }
 
+/// What a changelog says below the heading for one version.
+pub fn section<'a>(changelog: &'a str, version: &str) -> &'a str {
+    let is_start = |line: &str| {
+        let name = line.strip_prefix("## ").unwrap_or_default();
+        name.trim_matches(['[', ']', ' '])
+            .split([' ', ']'])
+            .next()
+            .is_some_and(|name| name == version)
+    };
+    let mut at = 0;
+    let mut start = None;
+    for line in changelog.split_inclusive('\n') {
+        let next = at + line.len();
+        match start {
+            None if is_start(line.trim_end()) => start = Some(next),
+            Some(start) if line.starts_with("## ") => return changelog[start..at].trim(),
+            _ => {}
+        }
+        at = next;
+    }
+    start.map_or("", |start| changelog[start..].trim())
+}
+
 /// Without marks for emphasis, code and links.
 fn plain(text: &str) -> String {
     let mut result = String::new();
@@ -85,5 +108,16 @@ mod tests {
         let expected = expected.map(|(kind, text)| (kind, text.to_owned()));
         assert_eq!(lines(notes), expected);
         assert!(lines("").is_empty());
+    }
+
+    #[test]
+    fn finds_one_version() {
+        let changelog = "# Changelog\n\nText\n\n## 0.3.0 (2027-01-02)\n\n### New\n- One\n\n\
+                         ## [0.2.0] - 2026-12-29\n- Two\n\n## 0.1.0\n- Three\n";
+        assert_eq!(section(changelog, "0.3.0"), "### New\n- One");
+        assert_eq!(section(changelog, "0.2.0"), "- Two");
+        assert_eq!(section(changelog, "0.1.0"), "- Three");
+        assert_eq!(section(changelog, "0.1"), "");
+        assert_eq!(section("", "0.1.0"), "");
     }
 }
