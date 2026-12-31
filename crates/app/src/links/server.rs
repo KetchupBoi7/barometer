@@ -91,7 +91,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.shared.closed.store(true, Ordering::Relaxed);
+        self.shared.closed.store(true, Ordering::SeqCst);
         // Wakes the thread that waits for visitors.
         let own = (Ipv4Addr::LOCALHOST, self.shared.place.port).into();
         let _ = TcpStream::connect_timeout(&own, Duration::from_millis(200));
@@ -108,7 +108,7 @@ impl Shared {
     }
 
     fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Relaxed)
+        self.closed.load(Ordering::SeqCst)
     }
 }
 
@@ -148,6 +148,10 @@ fn listen(shared: &Arc<Shared>) {
         }
     });
     let Some(listener) = listener else { return };
+    // Closed before anybody could knock.
+    if shared.is_closed() {
+        return;
+    }
     note!("the readings are at port {}", shared.place.port);
     for stream in listener.incoming() {
         if shared.is_closed() {
@@ -463,6 +467,22 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         // The port is free again.
         TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+    }
+
+    #[test]
+    fn closes_even_right_after_it_started() {
+        for _ in 0..20 {
+            let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = free.local_addr().unwrap().port();
+            drop(free);
+            drop(Server::start(Place {
+                port,
+                network: false,
+                key: String::new(),
+            }));
+            std::thread::sleep(Duration::from_millis(30));
+            TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        }
     }
 
     #[test]

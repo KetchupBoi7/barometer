@@ -117,7 +117,7 @@ impl WidgetState {
             Some(Err(missing)) => {
                 notes.push(missing.why());
                 notes.extend(missing.fix().map(str::to_owned));
-                format::value(reading, None, units)
+                format::missing(reading, Some(&missing), units)
             }
             None => {
                 notes.push(tr("No readings at the moment.").into());
@@ -299,7 +299,9 @@ impl Details {
             Face::Icon,
             Align::Start,
             block.slot.reading.about().icon,
-        );
+        )
+        .rect
+        .height = title_line;
         let value_width = (pen.measure)(&block.value, Face::Label).0.ceil() + pen.px(4.0);
         let value_width = value_width.min(inner * 0.6);
         pen.text(

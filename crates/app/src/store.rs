@@ -3,6 +3,10 @@
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
+use windows::core::w;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+
 use barometer_core::config::Config;
 use barometer_core::notes::Notes;
 use barometer_core::positions::Places;
@@ -42,8 +46,38 @@ pub fn load(path: &Path) -> (Config, Vec<String>) {
     }
 }
 
+/// Keeps other barometers from changing the files at the same time. Without it,
+/// two commands could each undo what the other one did.
+struct Lock(HANDLE);
+
+impl Lock {
+    fn take() -> Option<Self> {
+        const PATIENCE: u32 = 5000;
+        unsafe {
+            let handle = CreateMutexW(None, false, w!("Local\\barometer-files")).ok()?;
+            let taken = WaitForSingleObject(handle, PATIENCE);
+            if taken == WAIT_OBJECT_0 || taken == WAIT_ABANDONED {
+                return Some(Self(handle));
+            }
+            // Someone hangs. Saving still matters more.
+            let _ = CloseHandle(handle);
+            None
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 /// Replaces the file in one step, so it is never left half written.
 fn replace(path: &Path, text: &str) -> Result<()> {
+    let _lock = Lock::take();
     let folder = path
         .parent()
         .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
@@ -60,6 +94,7 @@ pub fn save(path: &Path, config: &Config) -> Result<()> {
 
 /// Changes something in the file, whoever wrote it last.
 pub fn change(path: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
+    let _lock = Lock::take();
     let old = load(path).0;
     let mut config = old.clone();
     change(&mut config);
@@ -152,6 +187,7 @@ pub fn load_notes(config: &Path) -> Notes {
 
 /// Reads them again first, because the settings window changes them too.
 pub fn change_notes(config: &Path, change: impl FnOnce(&mut Notes)) -> Result<()> {
+    let _lock = Lock::take();
     let old = load_notes(config);
     let mut notes = old.clone();
     change(&mut notes);
@@ -207,6 +243,33 @@ mod tests {
         let copy = back_up(&path).unwrap();
         assert!(std::fs::read_to_string(copy).unwrap().contains("mystery"));
 
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn changes_at_the_same_time_all_count() {
+        let folder = folder("together");
+        let path = folder.join("config.toml");
+        let changes: [fn(&mut Settings); 4] = [
+            |s| s.width = 300,
+            |s| s.graph_width = 100,
+            |s| s.font_size = 14,
+            |s| s.column_gap = 20,
+        ];
+        std::thread::scope(|scope| {
+            for one in changes {
+                let path = &path;
+                scope.spawn(move || change(path, |config| one(&mut config.base)).unwrap());
+            }
+        });
+        let settings = load(&path).0.base;
+        let values = [
+            settings.width,
+            settings.graph_width,
+            settings.font_size,
+            settings.column_gap,
+        ];
+        assert_eq!(values, [300, 100, 14, 20]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

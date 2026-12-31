@@ -41,6 +41,9 @@ fn greet(config: &Path, tray: &TrayLink) {
         return;
     }
     let _ = store::change_notes(config, |notes| notes.version = update::VERSION.into());
+    if before.is_empty() {
+        return;
+    }
     note!("version {before} was here before");
     if Version::parse(&before).is_some_and(|before| before < update::own_version()) {
         tray.notify(Message {

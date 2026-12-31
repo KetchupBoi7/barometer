@@ -1,5 +1,6 @@
 //! Text shown in the widget. Independent of the system locale.
 
+use crate::explain::Missing;
 use crate::lang::tr;
 use crate::metrics::Memory;
 use crate::reading::{Group, Kind, Reading, Value};
@@ -124,6 +125,18 @@ pub fn value(reading: Reading, value: Option<&Value>, units: Units) -> String {
         Kind::Text => value.text.clone(),
         Kind::Other => other(number, &value.unit),
         Kind::Percent | Kind::Memory | Kind::Temperature | Kind::Extra => String::new(),
+    }
+}
+
+/// Stands in for the readings of a graphics card that sleeps, so that it
+/// doesn't look like a problem.
+pub const ASLEEP: &str = "Zz";
+
+/// What stands where a reading has no value.
+pub fn missing(reading: Reading, why: Option<&Missing>, units: Units) -> String {
+    match why {
+        Some(Missing::CardAsleep) => ASLEEP.into(),
+        _ => value(reading, None, units),
     }
 }
 

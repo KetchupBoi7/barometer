@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crate::action::Action;
 use crate::alert::AlertLevel;
 use crate::color::{Color, Palette};
+use crate::explain::Missing;
 use crate::flow::{item_label, ItemCells};
 use crate::format;
 use crate::history::{round_up, Column, History, Run};
@@ -330,8 +331,11 @@ impl WidgetState {
         let units = settings.units();
         let mut words = Vec::new();
         for slot in crate::details::shown(settings) {
-            let value = snapshot.value(&slot).ok();
-            let text = format::value(slot.reading, value.as_deref(), units);
+            let text = match snapshot.value(&slot) {
+                Ok(value) => format::value(slot.reading, Some(&value), units),
+                Err(Missing::CardAsleep) => tr("asleep").into(),
+                Err(why) => format::missing(slot.reading, Some(&why), units),
+            };
             words.push(format!("{} {text}", tr(slot.reading.about().title)));
         }
         words.join(", ")
@@ -620,7 +624,10 @@ impl Painter<'_> {
                 Reading::GpuUse,
                 format::percent(latest.and_then(|s| s.gpu), units),
                 normal,
-                format::temperature(latest.and_then(|s| s.gpu_temp), units),
+                match latest.map(|s| s.value(&Reading::GpuTemp.into())) {
+                    Some(Err(why)) => format::missing(Reading::GpuTemp, Some(&why), units),
+                    _ => format::temperature(latest.and_then(|s| s.gpu_temp), units),
+                },
                 alert(Reading::GpuTemp),
             ),
             (
@@ -794,7 +801,7 @@ impl Painter<'_> {
         let color = Color::parse(&item.color);
         let latest = self.state.latest.as_ref();
         let slot = item.slot();
-        let found = latest.and_then(|s| s.value(&slot).ok());
+        let (found, why) = split(latest.map(|s| s.value(&slot)));
         // The highest value so far looks like any other value.
         let stat = self.state.stats.get(&slot).and_then(|s| s.get(item.stat));
         let value = found.map(|value| {
@@ -823,13 +830,19 @@ impl Painter<'_> {
                 AlertLevel::Normal,
             );
         } else if let Some(detail) = item.detail_slot() {
-            let value = latest.and_then(|s| s.value(&detail).ok());
-            let text = format::value(detail.reading, value.as_deref(), units);
+            let (value, why) = split(latest.map(|s| s.value(&detail)));
+            let text = match &value {
+                Some(value) => format::value(detail.reading, Some(value), units),
+                None => format::missing(detail.reading, why.as_ref(), units),
+            };
             let level = self.state.alert(&detail);
             self.text(cells.detail, text, Face::Value, detail_align, level);
         }
 
-        let text = format::value(item.reading, value.as_ref(), units);
+        let text = match &value {
+            Some(value) => format::value(item.reading, Some(value), units),
+            None => format::missing(item.reading, why.as_ref(), units),
+        };
         let top = self.state.top(&slot, settings.history_seconds, self.now);
         let share = value.as_ref().map(|v| (v.number / top).clamp(0.0, 1.0));
         let paint = color.unwrap_or(self.palette.graph_at(share.unwrap_or(0.0)));
@@ -1030,6 +1043,14 @@ impl Painter<'_> {
     }
 }
 
+fn split<T, E>(found: Option<Result<T, E>>) -> (Option<T>, Option<E>) {
+    match found {
+        Some(Ok(value)) => (Some(value), None),
+        Some(Err(why)) => (None, Some(why)),
+        None => (None, None),
+    }
+}
+
 /// The text of the volume or the microphone while it is muted.
 pub const MUTED: &str = "muted";
 
@@ -1042,6 +1063,9 @@ fn center(rect: Rect) -> Point {
 
 /// Only the number, with the degree sign: units have no room there.
 fn inside_ring(text: &str) -> String {
+    if text == format::ASLEEP {
+        return text.into();
+    }
     let end = text.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-')));
     let number = &text[..end.unwrap_or(text.len())];
     if text[number.len()..].starts_with('°') {
@@ -1245,6 +1269,34 @@ mod tests {
             assert!(count(|s| matches!(s, Shape::Line { .. })) > 20);
             assert!(count(|s| matches!(s, Shape::Frame { .. })) > 0);
             assert!(scene.back.len() > 3);
+        }
+    }
+
+    #[test]
+    fn a_sleeping_card_looks_asleep_and_not_broken() {
+        let now = Instant::now();
+        let mut snapshot = Snapshot::empty(now);
+        let asleep = Err(Missing::CardAsleep);
+        snapshot.more.insert(Reading::GpuTemp.into(), asleep);
+        for mode in [LayoutMode::Full, LayoutMode::Custom] {
+            let settings = Settings {
+                preferred_layout: mode,
+                ..Settings::default()
+            };
+            let mut state = WidgetState::default();
+            state.push(snapshot.clone(), &settings);
+            let font = crate::flow::tests::font(&settings);
+            let layout = if mode == LayoutMode::Custom {
+                let reduction = crate::flow::Reduction::all(&settings)[0];
+                Layout::flow(&settings, &font, reduction, (48.0, None), false).unwrap()
+            } else {
+                Layout::fixed(&settings, &font)
+            };
+            let palette = Palette::resolve(&settings, Theme::default());
+            let scene = state.scene(&layout, &settings, &palette, now, None);
+            let count = |text: &str| scene.texts.iter().filter(|t| t.text == text).count();
+            assert_eq!((count("Zz"), count("--°C")), (1, 1), "{mode:?}");
+            assert!(state.words(&settings).contains("temperature asleep"));
         }
     }
 

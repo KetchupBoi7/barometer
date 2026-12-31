@@ -45,6 +45,8 @@
   }
 
   function show(readings) {
+    // Only worth a word when it happens.
+    if (readings.cardLost && !readings.cardLost.number) delete readings.cardLost;
     const keys = Object.keys(readings);
     for (const [key, parts] of cards) if (!keys.includes(key)) { parts.box.remove(); cards.delete(key); }
     for (const key of keys) {
