@@ -10,9 +10,9 @@ use windows::Win32::Graphics::Gdi::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use barometer_core::color::Color;
-use barometer_core::layout::{Layout, Rect, BAR_HEIGHT};
-use barometer_core::settings::LayoutMode;
-use barometer_core::state::{Align, Graph, Scene, Text};
+use barometer_core::layout::{Face, Layout, Rect, BAR_HEIGHT};
+use barometer_core::settings::{LayoutMode, Settings};
+use barometer_core::state::{Align, Graph, Scene, Shape, Text};
 
 const GRAPH_STROKE: f64 = 1.25;
 
@@ -91,6 +91,8 @@ pub struct Renderer {
     dwrite: IDWriteFactory,
     target: ID2D1DCRenderTarget,
     round_line: ID2D1StrokeStyle,
+    /// Windows' font of symbols: the newer one, if this Windows has it.
+    icons: &'static str,
     surface: Option<Surface>,
 }
 
@@ -102,17 +104,59 @@ pub struct Backdrop {
     pub margin: i32,
 }
 
-/// A text style at one size, for labels (semi-bold) and values (regular).
+/// What is drawn around and behind a scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Around {
+    pub backdrop: Option<Backdrop>,
+    /// Windows sends no mouse messages for fully transparent pixels. This makes
+    /// them count, without anyone being able to see it.
+    pub solid: bool,
+}
+
+/// How large a picture is in physical pixels, and how many of them make up a
+/// logical one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Canvas {
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+}
+
+impl From<&Layout> for Canvas {
+    fn from(layout: &Layout) -> Self {
+        Self {
+            width: layout.width,
+            height: layout.height,
+            scale: layout.scale,
+        }
+    }
+}
+
+/// The text styles at one size.
 pub struct Font {
-    label: IDWriteTextFormat,
-    value: IDWriteTextFormat,
+    /// In the order of [`FACES`].
+    formats: [IDWriteTextFormat; FACES.len()],
     size: f32,
     /// The taskbar can't read the line height of fonts such as "Segoe UI
     /// Variable Text" and assumes one. Rows must do the same to line up.
     assumed_line: bool,
+    outline: bool,
 }
 
+/// Each kind of text, and how large it is compared to the others.
+const FACES: [(Face, f32); 5] = [
+    (Face::Value, 1.0),
+    (Face::Label, 1.0),
+    (Face::Icon, 1.1),
+    (Face::Title, 1.25),
+    (Face::Small, 0.9),
+];
+
 impl Font {
+    fn index(face: Face) -> usize {
+        FACES.iter().position(|(f, _)| *f == face).unwrap_or(0)
+    }
+
     fn line(&self, layout: &IDWriteTextLayout) -> Result<(f32, f32)> {
         let mut metrics = [DWRITE_LINE_METRICS::default()];
         let mut count = 0;
@@ -121,11 +165,29 @@ impl Font {
     }
 
     /// Height of a line and the distance from its top to the baseline.
-    fn shown_line(&self, layout: &IDWriteTextLayout) -> Result<(f32, f32)> {
-        if self.assumed_line {
+    fn shown_line(&self, layout: &IDWriteTextLayout, face: Face) -> Result<(f32, f32)> {
+        if self.assumed_line && matches!(face, Face::Value | Face::Label) {
             Ok((self.size * 1.2, self.size * 0.9))
         } else {
             self.line(layout)
+        }
+    }
+}
+
+/// What a font is made of.
+#[derive(Clone, Copy, Debug)]
+pub struct FontStyle<'a> {
+    pub family: &'a str,
+    pub bold: bool,
+    pub outline: bool,
+}
+
+impl<'a> From<&'a Settings> for FontStyle<'a> {
+    fn from(settings: &'a Settings) -> Self {
+        Self {
+            family: &settings.font_family,
+            bold: settings.bold_text,
+            outline: settings.text_outline,
         }
     }
 }
@@ -159,8 +221,10 @@ impl Renderer {
                 },
                 None,
             )?;
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             Ok(Self {
-                dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
+                icons: icon_family(&dwrite),
+                dwrite,
                 d2d,
                 target,
                 round_line,
@@ -169,15 +233,24 @@ impl Renderer {
         }
     }
 
-    pub fn font(&self, family: &str, size: f64, mode: LayoutMode) -> Result<Font> {
-        let create = |weight| unsafe {
+    pub fn font(&self, style: FontStyle, size: f64, mode: LayoutMode) -> Result<Font> {
+        let family = HSTRING::from(style.family);
+        let icons = HSTRING::from(self.icons);
+        let create = |(face, factor): (Face, f32)| unsafe {
+            let weight = match face {
+                Face::Icon => DWRITE_FONT_WEIGHT_NORMAL,
+                Face::Label | Face::Title if style.bold => DWRITE_FONT_WEIGHT_BOLD,
+                Face::Label | Face::Title => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                _ if style.bold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                _ => DWRITE_FONT_WEIGHT_NORMAL,
+            };
             let format = self.dwrite.CreateTextFormat(
-                &HSTRING::from(family),
+                if face == Face::Icon { &icons } else { &family },
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
-                size as f32,
+                size as f32 * factor,
                 w!("en-us"),
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
@@ -191,12 +264,22 @@ impl Renderer {
             )?;
             Result::Ok(format)
         };
+        let [value, label, icon, title, small] = FACES;
         Ok(Font {
-            label: create(DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-            value: create(DWRITE_FONT_WEIGHT_NORMAL)?,
+            formats: [
+                create(value)?,
+                create(label)?,
+                create(icon)?,
+                create(title)?,
+                create(small)?,
+            ],
             size: size as f32,
             assumed_line: mode != LayoutMode::CompactOneRow
-                && family.to_lowercase().starts_with("segoe ui variable "),
+                && style
+                    .family
+                    .to_lowercase()
+                    .starts_with("segoe ui variable "),
+            outline: style.outline,
         })
     }
 
@@ -204,45 +287,59 @@ impl Renderer {
         &self,
         font: &Font,
         text: &str,
-        label: bool,
+        face: Face,
         width: f32,
     ) -> Result<IDWriteTextLayout> {
         let text: Vec<u16> = text.encode_utf16().collect();
-        let format = if label { &font.label } else { &font.value };
+        let format = &font.formats[Font::index(face)];
         unsafe { self.dwrite.CreateTextLayout(&text, format, width, 1000.0) }
     }
 
     /// Width and height of some text, or zero if it can't be measured.
-    pub fn measure(&self, font: &Font, text: &str, label: bool) -> (f64, f64) {
+    pub fn measure(&self, font: &Font, text: &str, face: Face) -> (f64, f64) {
         let measure = || {
-            let layout = self.text_layout(font, text, label, 10_000.0)?;
+            let layout = self.text_layout(font, text, face, 10_000.0)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             unsafe { layout.GetMetrics(&mut metrics)? };
-            let (height, _) = font.shown_line(&layout)?;
+            let (height, _) = font.shown_line(&layout, face)?;
             Result::Ok((f64::from(metrics.width), f64::from(height)))
         };
         measure().unwrap_or_default()
     }
 
-    /// `layout` and `scene` are in physical pixels.
+    /// What was drawn last.
+    pub fn last(&self) -> Option<&Surface> {
+        self.surface.as_ref()
+    }
+
+    /// Everything in `scene` is in physical pixels.
     pub fn draw(
         &mut self,
-        layout: &Layout,
+        canvas: Canvas,
         scene: &Scene,
         font: &Font,
-        backdrop: Option<Backdrop>,
+        around: Around,
     ) -> Result<&Surface> {
-        let margin = backdrop.map_or(0, |backdrop| backdrop.margin);
-        let width = layout.width as i32 + 2 * margin;
-        let height = layout.height as i32 + 2 * margin;
+        let margin = around.backdrop.map_or(0, |backdrop| backdrop.margin);
+        let width = canvas.width as i32 + 2 * margin;
+        let height = canvas.height as i32 + 2 * margin;
         self.paint(width, height, |this| unsafe {
-            if let Some(Backdrop { color, .. }) = backdrop {
-                this.fill_box(width, height, layout.scale, color, 0.3, color)?;
+            if around.solid {
+                this.target.Clear(Some(&D2D1_COLOR_F {
+                    a: 1.0 / 255.0,
+                    ..Default::default()
+                }));
+            }
+            if let Some(Backdrop { color, .. }) = around.backdrop {
+                this.fill_box(width, height, canvas.scale, color, 0.3, color)?;
             }
             this.target
                 .SetTransform(&Matrix3x2::translation(margin as f32, margin as f32));
+            for shape in &scene.back {
+                this.draw_shape(shape)?;
+            }
             for bar in &scene.bars {
-                let radius = (BAR_HEIGHT / 2.0 * layout.scale) as f32;
+                let radius = (BAR_HEIGHT / 2.0 * canvas.scale) as f32;
                 this.target.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: rect(Rect {
@@ -256,10 +353,13 @@ impl Renderer {
                 );
             }
             for graph in &scene.graphs {
-                this.draw_graph(graph, layout.scale)?;
+                this.draw_graph(graph, canvas.scale)?;
+            }
+            for shape in &scene.shapes {
+                this.draw_shape(shape)?;
             }
             for text in &scene.texts {
-                this.draw_text(text, font)?;
+                this.draw_text(text, font, canvas.scale)?;
             }
             Ok(())
         })
@@ -273,11 +373,23 @@ impl Renderer {
         scale: f64,
         light: bool,
     ) -> Result<&Surface> {
-        let font = self.font(family, 12.0 * scale, LayoutMode::Full)?;
+        let style = FontStyle {
+            family,
+            bold: false,
+            outline: false,
+        };
+        let font = self.font(style, 12.0 * scale, LayoutMode::Full)?;
+        let face = |index: usize| {
+            if index == 0 {
+                Face::Label
+            } else {
+                Face::Value
+            }
+        };
         let sizes: Vec<_> = lines
             .iter()
             .enumerate()
-            .map(|(index, line)| self.measure(&font, line, index == 0))
+            .map(|(index, line)| self.measure(&font, line, face(index)))
             .collect();
         let padding = (10.0 * scale).round();
         let widest = sizes
@@ -304,12 +416,12 @@ impl Renderer {
                     },
                     text: (*words).to_owned(),
                     // Values align to the right, and a note reads from the left.
-                    label: index == 0,
+                    face: face(index),
                     align: Align::Start,
                     color: text,
                     opacity: if index == 0 { 1.0 } else { 0.8 },
                 };
-                this.draw_text(&words, &font)?;
+                this.draw_text(&words, &font, scale)?;
             }
             Ok(())
         })
@@ -368,8 +480,8 @@ impl Renderer {
         unsafe {
             self.target.BindDC(surface.dc, &bounds)?;
             self.target.BeginDraw();
-            self.target.Clear(Some(&D2D1_COLOR_F::default()));
             self.target.SetTransform(&Matrix3x2::identity());
+            self.target.Clear(Some(&D2D1_COLOR_F::default()));
             // Drawing has to end even after a failure, or it never starts again.
             let painted = contents(self);
             self.target.EndDraw(None, None)?;
@@ -393,8 +505,8 @@ impl Renderer {
         }
     }
 
-    fn draw_text(&self, text: &Text, font: &Font) -> Result<()> {
-        let layout = self.text_layout(font, &text.text, text.label, text.rect.width as f32)?;
+    fn draw_text(&self, text: &Text, font: &Font, scale: f64) -> Result<()> {
+        let layout = self.text_layout(font, &text.text, text.face, text.rect.width as f32)?;
         let alignment = match text.align {
             Align::Start => DWRITE_TEXT_ALIGNMENT_LEADING,
             Align::End => DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -402,44 +514,205 @@ impl Renderer {
         };
         unsafe { layout.SetTextAlignment(alignment)? };
         let (_, own_baseline) = font.line(&layout)?;
-        let (height, baseline) = font.shown_line(&layout)?;
+        let (height, baseline) = font.shown_line(&layout, text.face)?;
         let top = text.rect.y as f32 + ((text.rect.height as f32 - height.round()) / 2.0).round();
         // Letters stand on a whole pixel, which keeps them sharp.
         let origin = Vector2 {
             x: text.rect.x as f32,
             y: top + baseline.ceil() - own_baseline,
         };
-        unsafe {
-            self.target.DrawTextLayout(
-                origin,
-                &layout,
-                &self.brush(text.color, text.opacity)?,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            );
+        let draw = |x: f32, y: f32, brush: &ID2D1SolidColorBrush| unsafe {
+            let origin = Vector2 {
+                x: origin.x + x,
+                y: origin.y + y,
+            };
+            self.target
+                .DrawTextLayout(origin, &layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        };
+        if font.outline {
+            let behind = if text.color.is_light() {
+                Color::rgb(0, 0, 0)
+            } else {
+                Color::rgb(255, 255, 255)
+            };
+            // Eight faint copies all around add up to a soft edge.
+            let brush = self.brush(behind, 0.35 * text.opacity)?;
+            let far = scale.round().max(1.0) as f32;
+            for (x, y) in [
+                (0, 1),
+                (1, 0),
+                (0, -1),
+                (-1, 0),
+                (1, 1),
+                (1, -1),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                draw(x as f32 * far, y as f32 * far, &brush);
+            }
+        }
+        draw(0.0, 0.0, &self.brush(text.color, text.opacity)?);
+        Ok(())
+    }
+
+    fn draw_shape(&self, shape: &Shape) -> Result<()> {
+        let rounded = |area: Rect, radius: f64| D2D1_ROUNDED_RECT {
+            rect: rect(area),
+            radiusX: radius as f32,
+            radiusY: radius as f32,
+        };
+        let vector = |(x, y): (f32, f32)| Vector2 { x, y };
+        match shape {
+            Shape::Box {
+                rect: area,
+                radius,
+                color,
+                opacity,
+            } => unsafe {
+                let brush = self.brush(*color, *opacity)?;
+                self.target
+                    .FillRoundedRectangle(&rounded(*area, *radius), &brush);
+            },
+            Shape::Frame {
+                rect: area,
+                radius,
+                width,
+                color,
+                opacity,
+            } => unsafe {
+                let inside = Rect {
+                    x: area.x + width / 2.0,
+                    y: area.y + width / 2.0,
+                    width: area.width - width,
+                    height: area.height - width,
+                };
+                let shape = rounded(inside, (radius - width / 2.0).max(0.0));
+                let brush = self.brush(*color, *opacity)?;
+                self.target
+                    .DrawRoundedRectangle(&shape, &brush, *width as f32, None);
+            },
+            Shape::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+                width,
+                color,
+                opacity,
+            } => unsafe {
+                let brush = self.brush(*color, *opacity)?;
+                let (width, radius) = (*width as f32, *radius as f32);
+                if *sweep >= 359.9 {
+                    let circle = D2D1_ELLIPSE {
+                        point: vector(*center),
+                        radiusX: radius,
+                        radiusY: radius,
+                    };
+                    self.target.DrawEllipse(&circle, &brush, width, None);
+                    return Ok(());
+                }
+                let on_circle = |degrees: f64| {
+                    let angle = degrees.to_radians();
+                    vector((
+                        center.0 + angle.sin() as f32 * radius,
+                        center.1 - angle.cos() as f32 * radius,
+                    ))
+                };
+                let path = self.d2d.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                sink.BeginFigure(on_circle(*start), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: on_circle(start + sweep),
+                    size: D2D_SIZE_F {
+                        width: radius,
+                        height: radius,
+                    },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: if *sweep > 180.0 {
+                        D2D1_ARC_SIZE_LARGE
+                    } else {
+                        D2D1_ARC_SIZE_SMALL
+                    },
+                });
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.Close()?;
+                self.target
+                    .DrawGeometry(&path, &brush, width, &self.round_line);
+            },
+            Shape::Line {
+                points,
+                width,
+                color,
+                opacity,
+            } => unsafe {
+                let Some((first, rest)) = points.split_first() else {
+                    return Ok(());
+                };
+                let rest: Vec<Vector2> = rest.iter().copied().map(vector).collect();
+                let path = self.d2d.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                sink.BeginFigure(vector(*first), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddLines(&rest);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.Close()?;
+                let brush = self.brush(*color, *opacity)?;
+                self.target
+                    .DrawGeometry(&path, &brush, *width as f32, &self.round_line);
+            },
         }
         Ok(())
     }
 
     fn draw_graph(&self, graph: &Graph, scale: f64) -> Result<()> {
+        let area = graph.rect;
+        for ([x, y, width, height], color) in &graph.columns {
+            let logical = |value: f32| f64::from(value) * scale;
+            let column = Rect {
+                x: area.x + logical(*x),
+                y: area.y + logical(*y),
+                width: logical(*width),
+                height: logical(*height),
+            };
+            unsafe {
+                self.target
+                    .FillRectangle(&rect(column), &self.brush(*color, graph.opacity)?);
+            }
+        }
         if graph.runs.is_empty() {
             return Ok(());
         }
         let point = |&(x, y): &(f32, f32)| Vector2 {
-            x: (graph.rect.x + f64::from(x) * scale) as f32,
-            y: (graph.rect.y + f64::from(y) * scale) as f32,
+            x: (area.x + f64::from(x) * scale) as f32,
+            y: (area.y + f64::from(y) * scale) as f32,
         };
+        let bottom = (area.y + area.height) as f32;
         unsafe {
             let path = self.d2d.CreatePathGeometry()?;
             let sink = path.Open()?;
+            let below = self.d2d.CreatePathGeometry()?;
+            let below_sink = below.Open()?;
             for run in &graph.runs {
                 let points: Vec<Vector2> = run.iter().map(point).collect();
                 sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_HOLLOW);
                 sink.AddLines(&points[1..]);
                 sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                let last = points[points.len() - 1];
+                let start = Vector2 {
+                    x: points[0].x,
+                    y: bottom,
+                };
+                below_sink.BeginFigure(start, D2D1_FIGURE_BEGIN_FILLED);
+                below_sink.AddLines(&points);
+                below_sink.AddLine(Vector2 {
+                    x: last.x,
+                    y: bottom,
+                });
+                below_sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             }
             sink.Close()?;
+            below_sink.Close()?;
             // The newest point is at the very edge: cut its line off there.
-            let area = graph.rect;
             self.target.PushAxisAlignedClip(
                 &D2D_RECT_F {
                     left: 0.0,
@@ -449,6 +722,10 @@ impl Renderer {
                 },
                 D2D1_ANTIALIAS_MODE_ALIASED,
             );
+            if graph.area {
+                let brush = self.brush(graph.color, graph.opacity * 0.35)?;
+                self.target.FillGeometry(&below, &brush, None);
+            }
             self.target.DrawGeometry(
                 &path,
                 &self.brush(graph.color, graph.opacity)?,
@@ -459,6 +736,24 @@ impl Renderer {
         }
         Ok(())
     }
+}
+
+/// The first of Windows' symbol fonts that is installed.
+fn icon_family(dwrite: &IDWriteFactory) -> &'static str {
+    const NAMES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+    let installed = |name: &str| unsafe {
+        let mut fonts = None;
+        dwrite.GetSystemFontCollection(&mut fonts, false).ok()?;
+        let (mut index, mut exists) = (0, false.into());
+        fonts?
+            .FindFamilyName(&HSTRING::from(name), &mut index, &mut exists)
+            .ok()?;
+        exists.as_bool().then_some(())
+    };
+    NAMES
+        .into_iter()
+        .find(|name| installed(name).is_some())
+        .unwrap_or(NAMES[1])
 }
 
 fn rect(rect: Rect) -> D2D_RECT_F {

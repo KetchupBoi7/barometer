@@ -8,8 +8,10 @@ use eframe::egui::{
     style::HandleShape, vec2, Color32, Context, CornerRadius, FontData, FontDefinitions,
     FontFamily, FontId, FontTweak, Shadow, Stroke, Style, TextStyle, Theme,
 };
-use windows::core::w;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
+
+use barometer_core::color::Color;
+
+use crate::taskbar;
 
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
@@ -137,31 +139,13 @@ pub fn background(dark: bool) -> Color32 {
 }
 
 /// The user's accent colour, as Windows adjusts it for dark and light mode.
-fn accent() -> (Color32, Color32) {
-    let mut shades = [0u8; 32]; // Eight colours, light to dark.
-    let mut size = shades.len() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
-            w!("AccentPalette"),
-            RRF_RT_REG_BINARY,
-            None,
-            Some(shades.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    };
-    if status.is_err() || size != 32 {
-        return (
-            Color32::from_rgb(0x60, 0xCD, 0xFF),
-            Color32::from_rgb(0x00, 0x5F, 0xB8),
-        );
-    }
-    let shade = |index: usize| {
-        let at = index * 4;
-        Color32::from_rgb(shades[at], shades[at + 1], shades[at + 2])
-    };
-    (shade(1), shade(4))
+pub fn accent() -> (Color32, Color32) {
+    let color = |color: Color| Color32::from_rgb(color.r, color.g, color.b);
+    let accents = taskbar::accents().map(|(dark, light)| (color(dark), color(light)));
+    accents.unwrap_or((
+        Color32::from_rgb(0x60, 0xCD, 0xFF),
+        Color32::from_rgb(0x00, 0x5F, 0xB8),
+    ))
 }
 
 fn restyle(style: &mut Style, colors: &Colors, accent: Color32) {

@@ -93,7 +93,10 @@ mod tests {
     #[test]
     fn shows_the_first_line() {
         let text = |command: &str| run(command).map(|value| value.text);
-        assert_eq!(text("echo.& echo hello world& echo more"), Ok("hello world".into()));
+        assert_eq!(
+            text("echo.& echo hello world& echo more"),
+            Ok("hello world".into())
+        );
         assert_eq!(text("echo \"a  b\""), Ok("\"a  b\"".into()));
         assert!(text("exit 3").is_err());
         assert!(text("").is_err());

@@ -16,8 +16,16 @@ pub struct Notes {
     pub welcomed: bool,
     /// When GitHub was last asked for a new version.
     pub last_check: String,
+    /// No reminder about a new version until then.
+    pub quiet_until: String,
+    /// A new version that waits next to the program for the next start, and its
+    /// checksum.
+    pub ready: String,
+    pub ready_sha256: String,
     /// The version that ran last, to tell when there was an update.
     pub version: String,
+    /// The profile chosen in the menu, if any.
+    pub profile: String,
     /// Graphics cards, and when each was last there.
     pub cards: BTreeMap<String, String>,
 }

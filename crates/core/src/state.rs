@@ -10,6 +10,7 @@ use crate::flow::{item_label, ItemCells};
 use crate::format;
 use crate::history::{round_up, Column, History, Run};
 use crate::item::{Item, Look, Stat};
+use crate::lang::tr;
 use crate::layout::{label_of, CapacityBudgets, Face, Layout, Rect, CPU, GPU, RAM, VRAM};
 use crate::metrics::{Memory, Snapshot};
 use crate::reading::{Kind, Reading, Slot, Value};
@@ -206,10 +207,18 @@ impl WidgetState {
 
     /// Finds out how much room the texts need. Returns true if that changed.
     pub fn refresh(&mut self, settings: &Settings) -> bool {
+        let budgets = self.budgets_for(settings, &self.budgets);
+        let changed = budgets != self.budgets;
+        self.budgets = budgets;
+        changed
+    }
+
+    /// The same for a widget with other settings, which remembers its own.
+    pub fn budgets_for(&self, settings: &Settings, old: &CapacityBudgets) -> CapacityBudgets {
         let latest = self.latest.as_ref();
         let mut budgets = CapacityBudgets {
             items: Vec::new(),
-            ..self.budgets.clone()
+            ..old.clone()
         };
         for (memory, vram) in [
             (latest.and_then(|s| s.ram), false),
@@ -244,7 +253,7 @@ impl WidgetState {
                 }
                 // A sensor with changing digits must not move everything.
                 if item.reading.kind() == Kind::Other {
-                    let old = self.budgets.items.get(index).map(|old| &old[0]);
+                    let old = old.items.get(index).map(|old| &old[0]);
                     if let Some(old) = old.filter(|old| length(old) > length(&texts[0])) {
                         texts[0].clone_from(old);
                     }
@@ -252,9 +261,7 @@ impl WidgetState {
                 budgets.items.push(texts);
             }
         }
-        let changed = budgets != self.budgets;
-        self.budgets = budgets;
-        changed
+        budgets
     }
 
     /// Clears old readings if collection has stopped.
@@ -315,6 +322,32 @@ impl WidgetState {
         }
     }
 
+    /// What the widget shows, in words, for screen readers.
+    pub fn words(&self, settings: &Settings) -> String {
+        let Some(snapshot) = &self.latest else {
+            return tr("barometer: no readings").into();
+        };
+        let units = settings.units();
+        let mut words = Vec::new();
+        for slot in crate::details::shown(settings) {
+            let value = snapshot.value(&slot).ok();
+            let text = format::value(slot.reading, value.as_deref(), units);
+            words.push(format!("{} {text}", tr(slot.reading.about().title)));
+        }
+        words.join(", ")
+    }
+
+    /// The last values of a reading from 0 to 100, where that is the most it
+    /// can be. The newest one comes last.
+    pub fn shares(&self, slot: &Slot, count: usize, now: Instant) -> Vec<u8> {
+        let top = self.top(slot, KEPT_SECONDS, now);
+        let Some(history) = self.histories.get(slot).filter(|_| top > 0.0) else {
+            return Vec::new();
+        };
+        let share = |value: f64| (value / top * 100.0).clamp(0.0, 100.0).round() as u8;
+        history.latest(count).into_iter().map(share).collect()
+    }
+
     /// Whether the picture changes between two samples.
     pub fn is_animated(&self, settings: &Settings) -> bool {
         let custom = settings.preferred_layout == LayoutMode::Custom;
@@ -337,7 +370,7 @@ impl WidgetState {
     }
 
     /// The value that reaches the top of a graph.
-    fn top(&self, slot: &Slot, seconds: i32, now: Instant) -> f64 {
+    pub(crate) fn top(&self, slot: &Slot, seconds: i32, now: Instant) -> f64 {
         if let Some(top) = slot.reading.top() {
             return top;
         }

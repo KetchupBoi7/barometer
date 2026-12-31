@@ -63,6 +63,19 @@ impl History {
             .fold(0.0, f64::max)
     }
 
+    /// The last values that weren't missing, in their order.
+    pub fn latest(&self, count: usize) -> Vec<f64> {
+        let mut values: Vec<f64> = self
+            .samples
+            .iter()
+            .rev()
+            .filter_map(|sample| sample.value)
+            .take(count)
+            .collect();
+        values.reverse();
+        values
+    }
+
     /// The history as columns that each stand for the highest value of their
     /// time. `top` is the value that reaches the upper edge.
     pub fn columns(

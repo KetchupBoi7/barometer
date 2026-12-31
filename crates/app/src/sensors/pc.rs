@@ -95,7 +95,8 @@ pub fn users(capability: &str) -> Vec<String> {
         return Vec::new();
     };
     let in_use = |key: &Key| {
-        key.number("LastUsedTimeStart").is_some_and(|start| start > 0)
+        key.number("LastUsedTimeStart")
+            .is_some_and(|start| start > 0)
             && key.number("LastUsedTimeStop") == Some(0)
     };
     let mut found = Vec::new();
@@ -170,11 +171,15 @@ pub fn song() -> impl FnMut() -> Result<Value, Missing> {
     let mut manager: Option<Manager> = None;
     move || {
         if manager.is_none() {
-            manager = Manager::RequestAsync().and_then(|request| request.join()).ok();
+            manager = Manager::RequestAsync()
+                .and_then(|request| request.join())
+                .ok();
         }
         let manager = manager.as_ref().ok_or(Missing::NotReported)?;
         let session = manager.GetCurrentSession().map_err(|_| NOTHING)?;
-        let status = session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus());
+        let status = session
+            .GetPlaybackInfo()
+            .and_then(|info| info.PlaybackStatus());
         if status != Ok(Status::Playing) {
             return Err(NOTHING);
         }
@@ -195,7 +200,10 @@ pub fn song() -> impl FnMut() -> Result<Value, Missing> {
 /// Pauses what plays, or lets it go on. Can take a moment.
 pub fn play_or_pause() -> windows::core::Result<bool> {
     let manager = Manager::RequestAsync()?.join()?;
-    manager.GetCurrentSession()?.TryTogglePlayPauseAsync()?.join()
+    manager
+        .GetCurrentSession()?
+        .TryTogglePlayPauseAsync()?
+        .join()
 }
 
 #[cfg(test)]

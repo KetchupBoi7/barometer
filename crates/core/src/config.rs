@@ -161,6 +161,12 @@ impl Config {
         settings
     }
 
+    /// Whether one of these settings is different there.
+    pub fn sets(&self, scope: &Scope, keys: &[&str]) -> bool {
+        let changes = self.changes(scope);
+        changes.is_some_and(|changes| keys.iter().any(|key| changes.contains_key(*key)))
+    }
+
     /// Whether something is different there.
     pub fn is_changed(&self, scope: &Scope) -> bool {
         self.changes(scope).is_some_and(|table| !table.is_empty())
@@ -209,6 +215,10 @@ impl Config {
             changes: Table::new(),
         });
         name
+    }
+
+    pub fn profile(&self, name: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|profile| profile.name == name)
     }
 
     /// The first profile whose time has come.

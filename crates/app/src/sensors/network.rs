@@ -258,7 +258,12 @@ mod tests {
         assert!(vpn("Office", IF_TYPE_PPP, false, true));
         assert!(vpn("WireGuard Tunnel", 53, false, true));
         assert!(!vpn("WireGuard Tunnel", 53, false, false));
-        assert!(!vpn("Teredo Tunneling Pseudo-Interface", IF_TYPE_TUNNEL, false, true));
+        assert!(!vpn(
+            "Teredo Tunneling Pseudo-Interface",
+            IF_TYPE_TUNNEL,
+            false,
+            true
+        ));
         assert!(!vpn("vEthernet (Default Switch)", 6, false, true));
         assert!(!vpn("Wi-Fi", IF_TYPE_IEEE80211, true, true));
     }

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>barometer overlay</title>
+<style>
+  html, body { margin: 0; background: transparent; }
+  img { display: block; max-width: 100vw; max-height: 100vh; }
+</style>
+</head>
+<body>
+<img id="widget" alt="">
+<script>
+  // The widget exactly as it is on the taskbar, without a background.
+  const image = document.getElementById("widget"), words = new URLSearchParams(location.search);
+  function follow() {
+    words.set("time", Date.now());
+    const next = new Image();
+    next.onload = () => { image.src = next.src; setTimeout(follow, 1000); };
+    next.onerror = () => setTimeout(follow, 5000);
+    next.src = "/widget.png?" + words;
+  }
+  follow();
+</script>
+</body>
+</html>

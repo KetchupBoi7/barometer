@@ -60,9 +60,8 @@ pub fn online() -> Answer {
 /// Since the first of this month, over every connection.
 pub fn data_used() -> Answer {
     let failed = |error: windows::core::Error| Missing::Failed(error.message());
-    let ticks = |time: FILETIME| {
-        (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime)
-    };
+    let ticks =
+        |time: FILETIME| (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime);
     let time = |ticks| windows::Foundation::DateTime {
         universal_time: ticks,
     };
@@ -158,8 +157,8 @@ pub fn other_pc(source: &str) -> impl FnMut() -> Answer {
         let Ok(remote) = &remote else {
             return Err(Missing::NotSet("the other PC's address"));
         };
-        let body = http::fetch_near(&remote.url())
-            .ok_or(Missing::Idle("The other PC doesn't answer."))?;
+        let body =
+            http::fetch_near(&remote.url()).ok_or(Missing::Idle("The other PC doesn't answer."))?;
         let reading = json::object(&body)
             .and_then(|all| json::inside(&all, "readings"))
             .and_then(|readings| json::inside(&readings, &remote.slot.to_string()))
@@ -184,7 +183,10 @@ mod tests {
     fn this_pc_answers_itself() {
         let mut local = ping("127.0.0.1".into());
         assert!(local().unwrap().number < 100.0);
-        assert_eq!(ping(String::new())(), Err(Missing::NotSet("an address to ping")));
+        assert_eq!(
+            ping(String::new())(),
+            Err(Missing::NotSet("an address to ping"))
+        );
         assert!(other_pc("no address")().is_err());
     }
 }

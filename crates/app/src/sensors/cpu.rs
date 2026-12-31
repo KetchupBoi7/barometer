@@ -56,7 +56,10 @@ const PATHS: [(Path, PCWSTR); 8] = [
         w!("\\Processor Information(_Total)\\Performance Limit Flags"),
     ),
     (Path::Power, w!("\\Energy Meter(*)\\Power")),
-    (Path::Zones, w!("\\Thermal Zone Information(*)\\Temperature")),
+    (
+        Path::Zones,
+        w!("\\Thermal Zone Information(*)\\Temperature"),
+    ),
 ];
 
 #[derive(Default)]
@@ -112,10 +115,9 @@ impl Cpu {
         if self.times.is_none() {
             self.times = CpuTimes::now();
         }
-        let missing =
-            |(index, (path, _)): (usize, &(Path, _))| {
-                self.counters[index].is_none() && wanted(*path, needs)
-            };
+        let missing = |(index, (path, _)): (usize, &(Path, _))| {
+            self.counters[index].is_none() && wanted(*path, needs)
+        };
         if !PATHS.iter().enumerate().any(missing) || self.next_attempt.is_some_and(|at| now < at) {
             return;
         }
@@ -182,9 +184,7 @@ impl Cpu {
                     Some(_) => Missing::NotReported,
                     None => Missing::Waiting,
                 };
-                snapshot
-                    .more
-                    .insert(reading.into(), value.ok_or(missing));
+                snapshot.more.insert(reading.into(), value.ok_or(missing));
             }
         };
         let cores = cores(&self.items(Path::Cores, now));
@@ -199,7 +199,9 @@ impl Cpu {
         );
         let speed = || {
             let percent = self.value(Path::Performance, now)?;
-            Some(Value::number(percent / 100.0 * self.value(Path::Frequency, now)?))
+            Some(Value::number(
+                percent / 100.0 * self.value(Path::Frequency, now)?,
+            ))
         };
         put(
             Reading::CpuSpeed,

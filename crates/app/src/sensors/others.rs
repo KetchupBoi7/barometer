@@ -147,9 +147,7 @@ impl Others {
         const GRACE: Duration = Duration::from_secs(65);
         let bytes = shared::copy(w!("MAHMSharedMemory"), None)?;
         let (time, found) = programs::afterburner::parse(&bytes, decode)?;
-        let fresh = self
-            .afterburner
-            .is_fresh(time, unix_time(), 1, GRACE, now);
+        let fresh = self.afterburner.is_fresh(time, unix_time(), 1, GRACE, now);
         fresh.then_some(found)
     }
 
@@ -192,6 +190,16 @@ impl Others {
     }
 }
 
+/// The names of these programs that are running.
+pub fn running() -> Vec<String> {
+    let names = FILES.map(|(file, _)| file);
+    let running = apps::running(&names);
+    let programs = FILES.iter().filter(|(file, _)| running.contains(file));
+    let mut programs: Vec<String> = programs.map(|(_, name)| (*name).to_owned()).collect();
+    programs.dedup();
+    programs
+}
+
 fn read_aida64() -> Vec<Found> {
     let bytes = shared::copy(w!("AIDA64_SensorValues"), None).unwrap_or_default();
     let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
@@ -212,7 +220,9 @@ fn walk(node: &JsonObject, above: &mut Vec<String>, found: &mut Vec<Found>) {
     const DEEPEST: usize = 8;
     let name = json::text(node, "Text").unwrap_or_default();
     let children = json::list(node, "Children");
-    let children = children.map(|list| json::objects(&list)).unwrap_or_default();
+    let children = children
+        .map(|list| json::objects(&list))
+        .unwrap_or_default();
     if children.is_empty() {
         let value = json::text(node, "Value").unwrap_or_default();
         if let Some(device) = above.len().checked_sub(2).map(|index| &above[index]) {

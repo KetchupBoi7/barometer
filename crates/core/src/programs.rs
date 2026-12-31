@@ -116,19 +116,20 @@ pub fn offer(found: &[Found], picker: &mut Picker) {
 
 /// The hottest spot of a graphics card. An empty name accepts any card.
 pub fn hot_spot<'a>(found: &'a [Found], card: &str) -> Option<&'a Found> {
-    found.iter().filter(|f| f.kind == Kind::Temperature).find(|f| {
-        let label = f.label.to_lowercase();
-        let hot = label.contains("hot spot") || label.contains("hotspot");
-        hot && f.number > 0.0 && adapter_score(&f.sensor, card).is_some()
-    })
+    found
+        .iter()
+        .filter(|f| f.kind == Kind::Temperature)
+        .find(|f| {
+            let label = f.label.to_lowercase();
+            let hot = label.contains("hot spot") || label.contains("hotspot");
+            hot && f.number > 0.0 && adapter_score(&f.sensor, card).is_some()
+        })
 }
 
 /// What a graphics card uses, for drivers that don't tell Windows.
 pub fn card_power<'a>(found: &'a [Found], card: &str) -> Option<&'a Found> {
     let labels = ["board", "gpu power", "package", "power"];
-    power(found, &labels, |f| {
-        adapter_score(&f.sensor, card).is_some()
-    })
+    power(found, &labels, |f| adapter_score(&f.sensor, card).is_some())
 }
 
 /// What the processor uses.

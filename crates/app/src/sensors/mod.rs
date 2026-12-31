@@ -297,8 +297,8 @@ impl Sensors {
         let windows = needs_thermal_zones(settings);
         let ask = |snapshot: &mut Snapshot, others: &mut others::Others, hwinfo: bool| {
             for origin in origins.iter().filter(|o| (o.program() == HWINFO) == hwinfo) {
-                let complete = (snapshot.cpu_temp.is_some() || !cpu)
-                    && (snapshot.gpu_temp.is_some() || !gpu);
+                let complete =
+                    (snapshot.cpu_temp.is_some() || !cpu) && (snapshot.gpu_temp.is_some() || !gpu);
                 if !complete {
                     let found = others.temperatures(*origin, choice);
                     fill(snapshot, found, origin.provider());
@@ -318,7 +318,11 @@ impl Sensors {
                 None => card,
             };
             let celsius = card.as_ref().ok().and_then(|card| card.temperature);
-            fill(snapshot, (None, celsius), TemperatureProvider::WindowsD3dkmt);
+            fill(
+                snapshot,
+                (None, celsius),
+                TemperatureProvider::WindowsD3dkmt,
+            );
         }
         ask(snapshot, &mut self.others, false);
         if windows && cpu && snapshot.cpu_temp.is_none() {
@@ -406,6 +410,10 @@ impl Sensors {
                 let value = value.map(|value| value.named(&adapter.name));
                 snapshot.more.insert(slot.clone(), value);
             }
+        }
+        let known = self.selection.all();
+        if !known.is_empty() {
+            self.drivers.keep(known);
         }
         if needs.has(Reading::GpuHotSpot) {
             let card = self.selection.name(settings, now).unwrap_or_default();
@@ -555,7 +563,7 @@ impl Worker {
     pub fn start(
         needs: Needs,
         config: Option<PathBuf>,
-        publish: impl Fn(Snapshot) + Send + 'static,
+        mut publish: impl FnMut(Snapshot, &Needs) + Send + 'static,
     ) -> Self {
         let (sender, receiver) = mpsc::channel::<Needs>();
         std::thread::spawn(move || {
@@ -590,7 +598,7 @@ impl Worker {
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {
-                        publish(sensors.collect(&needs));
+                        publish(sensors.collect(&needs), &needs);
                         let interval = Duration::from_secs(needs.settings.update_interval as u64);
                         next = next_deadline(next, Instant::now(), interval);
                     }

@@ -115,6 +115,18 @@ impl Action {
     }
 }
 
+/// Splits a command line into the program and everything after it. A program
+/// with spaces in its path has quotation marks around it.
+pub fn split_command(command: &str) -> (&str, &str) {
+    let command = command.trim();
+    let split = match command.strip_prefix('"') {
+        Some(rest) => rest.split_once('"'),
+        None => command.split_once(char::is_whitespace),
+    };
+    let (program, rest) = split.unwrap_or((command.trim_matches('"'), ""));
+    (program, rest.trim())
+}
+
 impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -160,6 +172,18 @@ impl From<Action> for String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_commands() {
+        assert_eq!(split_command("notepad"), ("notepad", ""));
+        assert_eq!(split_command(" notepad a b "), ("notepad", "a b"));
+        assert_eq!(
+            split_command(r#""C:\Program Files\a.exe"  /x "b c""#),
+            (r"C:\Program Files\a.exe", r#"/x "b c""#)
+        );
+        assert_eq!(split_command("\"open"), ("open", ""));
+        assert_eq!(split_command(""), ("", ""));
+    }
 
     #[test]
     fn every_action_is_written_and_read() {

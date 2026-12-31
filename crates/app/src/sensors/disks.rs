@@ -1,6 +1,6 @@
 //! Disk activity, space and temperature.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 
@@ -219,12 +219,9 @@ fn temperature(drive: &str) -> Result<f64, Missing> {
     let known = size as usize >= size_of::<STORAGE_TEMPERATURE_DATA_DESCRIPTOR>()
         && answer.head.InfoCount > 0
         && (1..=150).contains(&degrees);
-    known.then_some(f64::from(degrees)).ok_or(Missing::NotReported)
-}
-
-/// Every drive that a letter was asked for, for tests and reports.
-pub fn sources() -> BTreeSet<String> {
-    drives().into_iter().collect()
+    known
+        .then_some(f64::from(degrees))
+        .ok_or(Missing::NotReported)
 }
 
 #[cfg(test)]
@@ -247,7 +244,7 @@ mod tests {
     #[test]
     fn knows_the_space_on_this_pc() {
         let drive = system_drive();
-        assert!(sources().contains(&drive));
+        assert!(drives().contains(&drive));
         let (memory, free) = space(&drive).unwrap();
         assert!((memory.used_gib + free - memory.total_gib).abs() < 0.01);
         assert!(space("?:").is_none());

@@ -4,15 +4,17 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::core::{w, Result, BOOL, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetSysColor, COLOR_HIGHLIGHT, COLOR_HOTLIGHT, COLOR_WINDOWTEXT, SYS_COLOR_INDEX,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::System::Registry::{
+    RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
+};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -21,13 +23,15 @@ use barometer_core::color::{Color, HighContrast, Theme};
 use barometer_core::placement::{Interval, Taskbar};
 
 use crate::log;
-use crate::monitors::{self, Bar};
+use crate::monitors::{self, Bar, Monitor};
 
 /// Several changes in a row, such as an app opening, cause one scan.
 const SETTLE: Duration = Duration::from_millis(120);
 /// Catches changes Windows didn't announce.
 const RESCAN: Duration = Duration::from_secs(15);
 const LATE_TASKBAR: Duration = Duration::from_secs(2);
+/// The most that a widget outside the taskbar takes: as much as on it.
+const FLOATING_HEIGHT: f64 = 48.0;
 
 /// The primary monitor's taskbar.
 pub fn find() -> Option<HWND> {
@@ -222,6 +226,7 @@ fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Geometry> {
     let window = HWND(bar.window as *mut _);
     let mut frame = RECT::default();
     let mut found: Vec<(RECT, Part)> = Vec::new();
+    let mut modern = false;
     unsafe {
         GetWindowRect(window, &mut frame)?;
         let cache = automation.CreateCacheRequest()?;
@@ -246,16 +251,21 @@ fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Geometry> {
             let class = String::from_utf16_lossy(&element.CachedClassName()?);
             let id = String::from_utf16_lossy(&element.CachedAutomationId()?);
             let kind = element.CachedControlType()?;
+            modern |= class.starts_with("Taskbar.");
             if let Some(part) = part(&class, &id, kind) {
                 found.push((element.CachedBoundingRectangle()?, part));
             }
         }
-        // The tray's own window also covers the space between its icons.
-        if let Ok(tray) = FindWindowExW(Some(window), None, w!("TrayNotifyWnd"), None) {
-            let mut rect = RECT::default();
-            if IsWindowVisible(tray).as_bool() && GetWindowRect(tray, &mut rect).is_ok() {
-                found.push((rect, Part::Tray));
+        if modern {
+            // The tray's own window also covers the space between its icons.
+            if let Ok(tray) = FindWindowExW(Some(window), None, w!("TrayNotifyWnd"), None) {
+                let mut rect = RECT::default();
+                if IsWindowVisible(tray).as_bool() && GetWindowRect(tray, &mut rect).is_ok() {
+                    found.push((rect, Part::Tray));
+                }
             }
+        } else {
+            add_classic_parts(&mut found, &windows_inside(window));
         }
         let scale = f64::from(GetDpiForWindow(window)) / 96.0;
         Ok(Geometry {
@@ -264,6 +274,68 @@ fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Geometry> {
             area: shown_area(frame, bar.monitor.bounds),
             taskbar: describe(found, frame, scale),
         })
+    }
+}
+
+/// The class and the place of every visible window inside another one.
+fn windows_inside(window: HWND) -> Vec<(String, RECT)> {
+    unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
+        let list = &mut *(list.0 as *mut Vec<(String, RECT)>);
+        let (mut name, mut rect) = ([0u16; 64], RECT::default());
+        let length = GetClassNameW(window, &mut name) as usize;
+        if IsWindowVisible(window).as_bool() && GetWindowRect(window, &mut rect).is_ok() {
+            list.push((String::from_utf16_lossy(&name[..length]), rect));
+        }
+        true.into()
+    }
+    let mut list = Vec::new();
+    let _ = unsafe { EnumChildWindows(Some(window), Some(add), LPARAM((&raw mut list) as isize)) };
+    list
+}
+
+/// Before Windows 11 a taskbar was made of plain windows, and some programs
+/// bring that one back.
+fn add_classic_parts(found: &mut Vec<(RECT, Part)>, windows: &[(String, RECT)]) {
+    let of = |classes: &[&str]| -> Vec<RECT> {
+        let matching = windows.iter().filter(|(class, _)| {
+            classes
+                .iter()
+                .any(|wanted| class.eq_ignore_ascii_case(wanted))
+        });
+        matching.map(|(_, rect)| *rect).collect()
+    };
+    let apps = of(&["MSTaskListWClass"]);
+    let tray = of(&["TrayNotifyWnd", "ClockButton"]);
+    let inside = |rects: &[RECT], part: &RECT| {
+        let (x, y) = ((part.left + part.right) / 2, (part.top + part.bottom) / 2);
+        rects
+            .iter()
+            .any(|r| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y))
+    };
+    for (rect, part) in found.iter_mut().filter(|(_, part)| *part == Part::Other) {
+        if inside(&apps, rect) {
+            *part = Part::App;
+        } else if inside(&tray, rect) {
+            *part = Part::Tray;
+        }
+    }
+    found.extend(of(&["Start"]).into_iter().map(|rect| (rect, Part::Start)));
+    found.extend(tray.into_iter().map(|rect| (rect, Part::Tray)));
+    let others = ["TrayButton", "TrayDummySearchControl", "DynamicContent2"];
+    found.extend(of(&others).into_iter().map(|rect| (rect, Part::Other)));
+}
+
+/// A whole screen counts as one long taskbar without anything on it.
+pub fn of_screen(monitor: &Monitor) -> Geometry {
+    Geometry {
+        window: 0,
+        scale: monitor.scale,
+        area: monitor.work,
+        taskbar: Taskbar {
+            length: f64::from(monitor.work.right - monitor.work.left) / monitor.scale,
+            thickness: FLOATING_HEIGHT,
+            ..Taskbar::default()
+        },
     }
 }
 
@@ -439,7 +511,10 @@ pub fn theme() -> Theme {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
         let active = known.is_ok() && contrast.dwFlags.contains(HCF_HIGHCONTRASTON);
+        let accent =
+            accents().map(|(on_dark, on_light)| if light != 0 { on_light } else { on_dark });
         Theme {
+            accent,
             light: light != 0,
             high_contrast: active.then(|| HighContrast {
                 window_text: system_color(COLOR_WINDOWTEXT),
@@ -448,6 +523,28 @@ pub fn theme() -> Theme {
             }),
         }
     }
+}
+
+/// The user's accent colour, as Windows adjusts it for dark and light mode.
+pub fn accents() -> Option<(Color, Color)> {
+    let mut shades = [0u8; 32]; // Eight colours, light to dark.
+    let mut size = shades.len() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+            w!("AccentPalette"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(shades.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    let shade = |index: usize| {
+        let at = index * 4;
+        Color::rgb(shades[at], shades[at + 1], shades[at + 2])
+    };
+    (status.is_ok() && size == 32).then(|| (shade(1), shade(4)))
 }
 
 fn system_color(index: SYS_COLOR_INDEX) -> Color {
@@ -509,6 +606,36 @@ mod tests {
         assert_eq!(
             (bar.start_button, bar.apps_end, bar.tray),
             (Some(500.0), Some(592.0), Some(900.0))
+        );
+    }
+
+    #[test]
+    fn describes_a_taskbar_from_before_windows_11() {
+        let frame = rect(0, 1040, 1920, 1080);
+        let on = |left, right| rect(left, 1040, right, 1080);
+        // What UI Automation finds there: buttons without a telling name.
+        let mut found = vec![
+            (on(48, 400), Part::Other),
+            (on(500, 548), Part::Other),
+            (on(548, 596), Part::Other),
+            (on(1700, 1724), Part::Other),
+        ];
+        let windows = [
+            ("Start", on(0, 48)),
+            ("TrayButton", on(400, 448)),
+            ("ReBarWindow32", on(490, 1690)),
+            ("MSTaskListWClass", on(500, 1690)),
+            ("TrayNotifyWnd", on(1690, 1920)),
+        ]
+        .map(|(class, rect)| (class.to_owned(), rect));
+        add_classic_parts(&mut found, &windows);
+        let bar = describe(found, frame, 1.0);
+        let spans: Vec<_> = bar.occupied.iter().map(|i| (i.start, i.end)).collect();
+        // The empty part of the app area is free.
+        assert_eq!(spans, [(0.0, 448.0), (500.0, 596.0), (1690.0, 1920.0)]);
+        assert_eq!(
+            (bar.start_button, bar.apps_end, bar.tray),
+            (Some(0.0), Some(596.0), Some(1690.0))
         );
     }
 

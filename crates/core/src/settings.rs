@@ -551,6 +551,38 @@ impl Settings {
         toml::to_string(self).unwrap_or_default()
     }
 
+    /// Changes one setting to a value as it is written in the file. Text needs
+    /// no quotation marks.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let read = |value: &str| format!("value = {value}").parse::<toml::Table>().ok();
+        let mut table = read(value).unwrap_or_default();
+        let value = table.remove("value").unwrap_or(value.into());
+        let text = value.to_string().trim_matches('"').to_owned();
+        let change = |value: toml::Value| toml::Table::from_iter([(key.to_owned(), value)]);
+        let mut changed = self.clone();
+        // A number can be meant as text, such as a name.
+        for value in [value, text.into()] {
+            if changed.change(&change(value)).is_empty() {
+                let wanted = changed.clone();
+                changed.sanitize();
+                if changed.to_table().get(key) != wanted.to_table().get(key) {
+                    let nearest = changed.to_table().get(key).map(ToString::to_string);
+                    return Err(format!(
+                        "that value is out of range for {key}; the nearest one is {}",
+                        nearest.unwrap_or_default()
+                    ));
+                }
+                *self = changed;
+                return Ok(());
+            }
+        }
+        if self.to_table().contains_key(key) {
+            Err(format!("{key} can't have that value"))
+        } else {
+            Err(format!("there is no setting called {key}"))
+        }
+    }
+
     /// Takes over every valid value and reports the others.
     pub fn change(&mut self, changes: &toml::Table) -> Vec<String> {
         let mut problems = Vec::new();
@@ -829,6 +861,32 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sets_one_value() {
+        let mut settings = Settings::default();
+        settings.set("width", "300").unwrap();
+        settings.set("fontFamily", "Segoe UI").unwrap();
+        settings.set("showNetwork", "true").unwrap();
+        settings.set("preferredLayout", "custom").unwrap();
+        settings.set("monitor", "2").unwrap();
+        settings.set("gpuAdapter", "5070").unwrap();
+        assert_eq!((settings.width, settings.monitor), (300, 2));
+        assert_eq!(settings.font_family, "Segoe UI");
+        assert!(settings.show_network);
+        assert_eq!(settings.preferred_layout, LayoutMode::Custom);
+        assert_eq!(settings.gpu_adapter, "5070");
+        let before = settings.clone();
+        for (key, value, words) in [
+            ("wrong", "1", "no setting"),
+            ("width", "wide", "can't have"),
+            ("width", "9999", "the nearest one is 800"),
+        ] {
+            let problem = settings.set(key, value).unwrap_err();
+            assert!(problem.contains(words), "{problem}");
+        }
+        assert_eq!(settings, before);
+    }
 
     #[test]
     fn has_every_mod_setting_that_can_work_outside_explorer() {

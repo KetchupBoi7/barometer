@@ -304,7 +304,10 @@ impl Gpu {
                 return;
             }
             let works = probe.query.collect().is_ok()
-                && matches!(usage(&probe.usage.items(), adapter, ""), Ok(Usage::Percent(_)));
+                && matches!(
+                    usage(&probe.usage.items(), adapter, ""),
+                    Ok(Usage::Percent(_))
+                );
             self.probe = None;
             if works {
                 self.reopen(selection, now);
@@ -399,7 +402,10 @@ mod tests {
         let engines: Items = Ok(vec![
             item("1_luid_0x00000000_0x0000AAAA_phys_0_eng_0_engtype_3D", 20.0),
             item("2_luid_0x00000000_0x0000AAAA_phys_0_eng_0_engtype_3D", 15.0),
-            item("2_luid_0x00000000_0x0000AAAA_phys_0_eng_5_engtype_VideoEncode", 7.0),
+            item(
+                "2_luid_0x00000000_0x0000AAAA_phys_0_eng_5_engtype_VideoEncode",
+                7.0,
+            ),
             item("2_luid_0x00000000_0x0000BBBB_phys_0_eng_0_engtype_3D", 90.0),
         ]);
         let card = |low| Adapter {

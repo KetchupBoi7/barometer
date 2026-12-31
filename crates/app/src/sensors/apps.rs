@@ -72,13 +72,6 @@ pub fn running_now(name: &str) -> bool {
     processes.iter().any(|p| p.name.eq_ignore_ascii_case(name))
 }
 
-/// The program of a process.
-pub fn name_of(id: u32) -> Option<String> {
-    let processes = list(&mut Vec::new());
-    let process = processes.into_iter().find(|p| p.id == id as usize)?;
-    Some(process.name)
-}
-
 fn list(buffer: &mut Vec<u64>) -> Vec<Process> {
     if buffer.is_empty() {
         buffer.resize(64 * 1024, 0);
@@ -165,9 +158,7 @@ mod tests {
         let app = found.iter().find(|app| app.name == own).unwrap();
         assert!(app.cpu > 0.1 && app.cpu <= 101.0, "{app:?}");
         assert!(app.memory > 0.0 && app.memory < 4.0, "{app:?}");
-        let id = std::process::id();
         assert!(running_now(&own));
-        assert_eq!(name_of(id), Some(own));
         assert!(running(&["there is no such program"]).is_empty());
     }
 }

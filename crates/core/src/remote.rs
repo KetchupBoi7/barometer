@@ -40,7 +40,10 @@ impl FromStr for Remote {
             None => (place, PORT),
         };
         let (slot, key) = reading.split_once("?key=").unwrap_or((reading, ""));
-        let good = |text: &str| text.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+        let good = |text: &str| {
+            text.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        };
         if host.is_empty() || !good(host) || !good(key) {
             return Err(());
         }
@@ -72,7 +75,10 @@ mod tests {
     #[test]
     fn reads_and_writes_addresses() {
         let remote: Remote = "gaming-pc/cpuTemp".parse().unwrap();
-        assert_eq!((remote.port, &remote.slot.reading), (PORT, &Reading::CpuTemp));
+        assert_eq!(
+            (remote.port, &remote.slot.reading),
+            (PORT, &Reading::CpuTemp)
+        );
         assert_eq!(remote.url(), "http://gaming-pc:8790/api/readings");
         let text = "192.168.1.20:9000/gpuTemp:Intel?key=ab-3_";
         let remote: Remote = text.parse().unwrap();
@@ -82,7 +88,15 @@ mod tests {
             remote.url(),
             "http://192.168.1.20:9000/api/readings?key=ab-3_"
         );
-        for bad in ["", "pc", "pc/unknown", "a b/cpuTemp", "pc:x/cpuTemp", "/cpuTemp", "a@b/cpuUse"] {
+        for bad in [
+            "",
+            "pc",
+            "pc/unknown",
+            "a b/cpuTemp",
+            "pc:x/cpuTemp",
+            "/cpuTemp",
+            "a@b/cpuUse",
+        ] {
             assert!(bad.parse::<Remote>().is_err(), "{bad}");
         }
     }

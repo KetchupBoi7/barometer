@@ -3,11 +3,24 @@
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
+use barometer_core::config::Config;
 use barometer_core::notes::Notes;
-use barometer_core::positions::Positions;
-use barometer_core::settings::Settings;
+use barometer_core::positions::Places;
 
+/// Next to the program if there is a settings file, or an empty file with that
+/// name: then everything stays in one folder, such as on a USB stick.
 pub fn default_path() -> PathBuf {
+    portable_path()
+        .filter(|path| path.exists())
+        .unwrap_or_else(usual_path)
+}
+
+pub fn portable_path() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    Some(program.with_file_name("barometer.toml"))
+}
+
+pub fn usual_path() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_default()
@@ -17,13 +30,13 @@ pub fn default_path() -> PathBuf {
 
 /// A missing file means defaults. A damaged one keeps whatever is valid, and
 /// the second value says what was wrong.
-pub fn load(path: &Path) -> (Settings, Vec<String>) {
+pub fn load(path: &Path) -> (Config, Vec<String>) {
     match std::fs::read_to_string(path) {
         // Some editors start a file with an invisible marker.
-        Ok(text) => Settings::from_toml(text.trim_start_matches('\u{feff}')),
+        Ok(text) => Config::from_toml(text.trim_start_matches('\u{feff}')),
         Err(error) if error.kind() == ErrorKind::NotFound => Default::default(),
         Err(error) => (
-            Settings::default(),
+            Config::default(),
             vec![format!("settings file unreadable: {error}")],
         ),
     }
@@ -40,30 +53,92 @@ fn replace(path: &Path, text: &str) -> Result<()> {
     std::fs::rename(&unfinished, path)
 }
 
-pub fn save(path: &Path, settings: &Settings) -> Result<()> {
-    replace(path, &settings.to_toml())
+pub fn save(path: &Path, config: &Config) -> Result<()> {
+    keep_older(path);
+    replace(path, &config.to_toml())
+}
+
+/// Changes something in the file, whoever wrote it last.
+pub fn change(path: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
+    let old = load(path).0;
+    let mut config = old.clone();
+    change(&mut config);
+    if config == old {
+        return Ok(());
+    }
+    save(path, &config)
+}
+
+/// Keeps the settings of the last days in which something changed, one file for
+/// each day.
+fn keep_older(path: &Path) {
+    const KEPT: usize = 5;
+    let folder = backup_folder(path);
+    let copy = folder.join(format!("{}.toml", crate::clock::now().date()));
+    if !path.exists() || copy.exists() || std::fs::create_dir_all(&folder).is_err() {
+        return;
+    }
+    // Without a backup, saving still matters more.
+    let _ = std::fs::copy(path, copy);
+    let backups = backups(path);
+    for old in backups.iter().skip(KEPT) {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+pub fn backup_folder(path: &Path) -> PathBuf {
+    path.with_extension("backups")
+}
+
+/// Every file that belongs to these settings. Not all of them have to exist.
+pub fn files(path: &Path) -> Vec<PathBuf> {
+    let mut files = backups(path);
+    files.extend([
+        path.to_owned(),
+        path.with_extension("toml.new"),
+        path.with_extension("toml.bak"),
+        positions_path(path),
+        notes_path(path),
+        crate::journal::path(path),
+        crate::journal::older_path(path),
+    ]);
+    files
+}
+
+/// The files with earlier settings, the newest first.
+pub fn backups(path: &Path) -> Vec<PathBuf> {
+    let Ok(folder) = std::fs::read_dir(backup_folder(path)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = folder
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|file| file.extension().is_some_and(|ending| ending == "toml"))
+        .collect();
+    files.sort();
+    files.reverse();
+    files
 }
 
 fn positions_path(config: &Path) -> PathBuf {
     config.with_extension("positions.toml")
 }
 
-/// Leaves out positions that these settings replaced, also in the file: the
-/// old values could come back later, and the positions must not.
-pub fn load_positions(config: &Path, settings: &Settings) -> Positions {
-    let text = std::fs::read_to_string(positions_path(config)).unwrap_or_default();
-    let saved = Positions::from_toml(&text);
-    let mut positions = saved.clone();
-    positions.reconcile(settings);
-    if positions != saved && !saved.is_empty() {
+/// Leaves out places that these settings replaced, also in the file: the old
+/// values could come back later, and the places must not.
+pub fn load_places(path: &Path, config: &Config) -> Places {
+    let text = std::fs::read_to_string(positions_path(path)).unwrap_or_default();
+    let saved = Places::from_toml(&text);
+    let mut places = saved.clone();
+    places.reconcile(config);
+    if places != saved && !saved.is_empty() {
         // If this fails, the same happens the next time.
-        let _ = save_positions(config, &positions);
+        let _ = save_places(path, &places);
     }
-    positions
+    places
 }
 
-pub fn save_positions(config: &Path, positions: &Positions) -> Result<()> {
-    replace(&positions_path(config), &positions.to_toml())
+pub fn save_places(path: &Path, places: &Places) -> Result<()> {
+    replace(&positions_path(path), &places.to_toml())
 }
 
 fn notes_path(config: &Path) -> PathBuf {
@@ -98,25 +173,37 @@ mod tests {
     use super::*;
     use barometer_core::placement::Spot;
     use barometer_core::positions::Dropped;
+    use barometer_core::settings::Settings;
+
+    fn folder(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("barometer-{name}-{}", std::process::id()))
+    }
 
     #[test]
     fn saves_loads_and_backs_up() {
-        let folder = std::env::temp_dir().join(format!("barometer-test-{}", std::process::id()));
+        let folder = folder("test");
         let path = folder.join("nested").join("config.toml");
-        assert_eq!(load(&path), (Settings::default(), Vec::new()));
+        assert_eq!(load(&path), (Config::default(), Vec::new()));
 
-        let settings = Settings {
+        let config = Config::from(Settings {
             width: 555,
             gpu_adapter: "RTX".into(),
             ..Settings::default()
-        };
-        save(&path, &settings).unwrap();
-        save(&path, &settings).unwrap(); // Replaces an existing file too.
-        assert_eq!(load(&path), (settings, Vec::new()));
+        });
+        save(&path, &config).unwrap();
+        assert!(backups(&path).is_empty());
+        save(&path, &config).unwrap(); // Replaces an existing file too.
+        assert_eq!(load(&path), (config, Vec::new()));
+        change(&path, |config| config.base.width = 600).unwrap();
+        assert_eq!(load(&path).0.base.width, 600);
+        // One a day, from before the first change.
+        let kept = backups(&path);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(load(&kept[0]).0.base.width, 555);
 
         std::fs::write(&path, "\u{feff}width = 500\nmystery = 1").unwrap();
         let (loaded, problems) = load(&path);
-        assert_eq!((loaded.width, problems.len()), (500, 1));
+        assert_eq!((loaded.base.width, problems.len()), (500, 1));
         let copy = back_up(&path).unwrap();
         assert!(std::fs::read_to_string(copy).unwrap().contains("mystery"));
 
@@ -125,23 +212,25 @@ mod tests {
 
     #[test]
     fn replaced_positions_do_not_come_back() {
-        let folder = std::env::temp_dir().join(format!("barometer-moved-{}", std::process::id()));
+        let folder = folder("moved");
         let path = folder.join("config.toml");
-        let settings = Settings::default();
-        assert!(load_positions(&path, &settings).is_empty());
+        let config = Config::default();
+        let settings = &config.base;
+        assert!(load_places(&path, &config).is_empty());
         assert!(!folder.exists());
 
-        let mut positions = Positions::default();
-        positions.record(&settings, "a", Dropped::Share(0.5));
-        save_positions(&path, &positions).unwrap();
-        assert_eq!(load_positions(&path, &settings), positions);
-        let other = Settings {
+        let mut places = Places::default();
+        let main = places.of_mut("");
+        main.record(settings, settings, "a", Dropped::Share(0.5));
+        save_places(&path, &places).unwrap();
+        assert_eq!(load_places(&path, &config), places);
+        let other = Config::from(Settings {
             left_offset: 50,
             ..settings.clone()
-        };
-        let spot = |positions: &Positions| positions.spot(&settings, "a");
-        assert_eq!(spot(&load_positions(&path, &other)), Spot::Offset(10.0));
-        assert_eq!(spot(&load_positions(&path, &settings)), Spot::Offset(10.0));
+        });
+        let spot = |places: &Places| places.of("").spot(settings, "a");
+        assert_eq!(spot(&load_places(&path, &other)), Spot::Offset(10.0));
+        assert_eq!(spot(&load_places(&path, &config)), Spot::Offset(10.0));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -30,8 +30,7 @@ impl Key {
 
     pub fn open(root: HKEY, path: &str) -> Option<Self> {
         let mut key = HKEY::default();
-        let status =
-            unsafe { RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) };
+        let status = unsafe { RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) };
         status.is_ok().then_some(Self(key))
     }
 
@@ -179,7 +178,9 @@ mod tests {
     #[test]
     fn reads_what_every_windows_has() {
         let key = Key::machine(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
-        assert!(key.text("ProductName").is_some_and(|n| n.contains("Windows")));
+        assert!(key
+            .text("ProductName")
+            .is_some_and(|n| n.contains("Windows")));
         assert!(key.number("CurrentMajorVersionNumber").unwrap() >= 10);
         assert!(key.values().iter().any(|name| name == "ProductName"));
         assert!(key.subkeys().len() > 5 && key.last_write() > 0);

@@ -57,6 +57,10 @@ pub enum Face {
     Label,
     /// One letter of Windows' icon font.
     Icon,
+    /// Larger, above other text.
+    Title,
+    /// For what matters less.
+    Small,
 }
 
 /// Room needed for the widest text each cell can show.

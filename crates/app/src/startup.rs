@@ -47,6 +47,11 @@ fn registered() -> Option<String> {
     Some(String::from_utf16_lossy(&text[..end]))
 }
 
+/// Whether Windows starts any copy of barometer.
+pub fn is_registered() -> bool {
+    registered().is_some()
+}
+
 /// An odd first byte means turned off.
 fn turned_off(entry: &[u8]) -> bool {
     entry.first().is_some_and(|flags| flags & 1 == 1)

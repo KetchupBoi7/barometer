@@ -47,7 +47,9 @@ pub fn flag(object: &JsonObject, name: &str) -> Option<bool> {
 /// Every object of a list.
 pub fn objects(list: &JsonArray) -> Vec<JsonObject> {
     let count = list.Size().unwrap_or(0);
-    (0..count).filter_map(|i| list.GetObjectAt(i).ok()).collect()
+    (0..count)
+        .filter_map(|i| list.GetObjectAt(i).ok())
+        .collect()
 }
 
 /// Text as JSON writes it, with quotes.

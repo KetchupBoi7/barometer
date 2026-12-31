@@ -3,6 +3,7 @@
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +15,10 @@ pub struct Monitor {
     /// The device path. It stays the same when Windows renumbers monitors.
     pub path: String,
     pub bounds: RECT,
+    /// Without the taskbar.
+    pub work: RECT,
+    /// Physical pixels per logical pixel.
+    pub scale: f64,
 }
 
 /// A taskbar and its monitor.
@@ -37,6 +42,8 @@ pub fn all() -> Vec<Monitor> {
                     number: 0,
                     path: device_path(&info.szDevice),
                     bounds: info.monitorInfo.rcMonitor,
+                    work: info.monitorInfo.rcWork,
+                    scale: scale(monitor),
                 },
             ));
         }
@@ -49,6 +56,16 @@ pub fn all() -> Vec<Monitor> {
     numbered
         .map(|((_, monitor), number)| Monitor { number, ..monitor })
         .collect()
+}
+
+fn scale(monitor: HMONITOR) -> f64 {
+    let (mut dpi, mut same) = (0, 0);
+    let known = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+    if known.is_ok() && dpi > 0 {
+        f64::from(dpi) / 96.0
+    } else {
+        1.0
+    }
 }
 
 unsafe fn device_path(name: &[u16; 32]) -> String {
@@ -119,6 +136,8 @@ mod tests {
         for (monitor, number) in monitors.iter().zip(1..) {
             assert_eq!(monitor.number, number);
             assert!(!monitor.path.is_empty());
+            assert!((0.9..=5.1).contains(&monitor.scale));
+            assert!(monitor.work.right <= monitor.bounds.right);
         }
         // Windows puts the primary monitor's corner at zero.
         let first = monitors[0].bounds;

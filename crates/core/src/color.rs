@@ -44,6 +44,12 @@ impl Color {
         }
     }
 
+    /// Whether dark shows up better on it than white.
+    pub fn is_light(self) -> bool {
+        let part = |value: u8, weight: f64| f64::from(value) * weight;
+        part(self.r, 0.299) + part(self.g, 0.587) + part(self.b, 0.114) > 140.0
+    }
+
     /// A colour between this one and another. `share` goes from 0 to 1.
     pub fn mix(self, other: Self, share: f64) -> Self {
         let between = |from: u8, to: u8| {

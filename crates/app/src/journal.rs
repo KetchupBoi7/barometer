@@ -64,11 +64,7 @@ pub fn keep(config: &Path, on: bool) {
     if let Some(folder) = path.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    *file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .ok();
+    *file = OpenOptions::new().create(true).append(true).open(path).ok();
 }
 
 pub fn write(text: &str) {

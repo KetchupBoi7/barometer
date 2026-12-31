@@ -17,11 +17,6 @@ use crate::library::Library;
 
 const NONE: Missing = Missing::NoHardware("battery");
 
-/// Whether the PC runs on its battery.
-pub fn in_use() -> bool {
-    status().is_some_and(|status| status.ACLineStatus == 0)
-}
-
 fn status() -> Option<SYSTEM_POWER_STATUS> {
     let mut status = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
@@ -86,7 +81,10 @@ pub fn read(snapshot: &mut Snapshot, needs: &Needs) {
             charge
         }),
     );
-    put(Reading::BatteryTime, time_left(&status, &report, plugged_in));
+    put(
+        Reading::BatteryTime,
+        time_left(&status, &report, plugged_in),
+    );
     let power = report.rate.map(|rate| rate.abs() / 1000.0);
     put(
         Reading::BatteryPower,
@@ -205,7 +203,9 @@ pub fn device(wanted: &str) -> Result<Value, Missing> {
         .filter(|device| device.name.to_lowercase().contains(&wanted))
         .min_by(|a, b| a.percent.total_cmp(&b.percent))
         .map(|device| Value::number(device.percent).named(device.name))
-        .ok_or(Missing::NoHardware("connected device that reports its battery"))
+        .ok_or(Missing::NoHardware(
+            "connected device that reports its battery",
+        ))
 }
 
 /// The devices that match a filter, as handles that need no closing.
@@ -288,7 +288,8 @@ mod tests {
             BatteryLifeTime: u32::MAX,
             ..Default::default()
         };
-        let seconds = |status, report, plugged| time_left(status, report, plugged).map(|v| v.number);
+        let seconds =
+            |status, report, plugged| time_left(status, report, plugged).map(|v| v.number);
         assert_eq!(seconds(&unknown, &report, true), Ok(1800.0));
         let emptying = Report {
             rate: Some(-15_000.0),

@@ -1,4 +1,4 @@
-//! Moving the widget with the mouse or the keyboard.
+//! Moving a widget with the mouse or the keyboard.
 //!
 //! While that lasts, a window on top of everything stands in for the widget.
 //! It is no child of a taskbar, so it can be dragged from one to another.
@@ -12,15 +12,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use barometer_core::color::{Color, Palette};
-use barometer_core::placement::{self, Placement, Spot};
-use barometer_core::positions::{Dropped, Positions};
-use barometer_core::settings::Place;
+use barometer_core::lang::tr;
+use barometer_core::layout::{CapacityBudgets, FontMetrics, Layout};
+use barometer_core::placement::{self, Placement, Preferred, Spot, CLEARANCE, SNAP};
+use barometer_core::positions::{Dropped, Floating, Positions};
+use barometer_core::settings::{Place, Settings};
 
-use super::{show_surface, with_widget, Notify, Widget, MOVE_LEFT};
-use crate::monitors::{distance, Bar};
-use crate::render::Backdrop;
-use crate::taskbar::Geometry;
-use crate::{log, store};
+use super::view::Fade;
+use super::{show_surface, with_widget, Ground, Notify, View, Widget, CONTROL, MOVE_LEFT};
+use crate::monitors::{distance, Monitor};
+use crate::render::{Around, Backdrop};
+use crate::taskbar::{self, Geometry};
+use crate::{log, note, store};
 
 pub const CLASS: PCWSTR = w!("BarometerMover");
 
@@ -29,16 +32,28 @@ const NO_ROOM: Color = Color::rgb(0xFF, 0x4D, 0x4D);
 const REACH: f64 = 40.0;
 /// How far an arrow key goes. With Ctrl it is one pixel.
 const STEP: f64 = 10.0;
+/// Close enough to count as being at a named place.
+const EXACT: f64 = 0.5;
 
 pub struct Mover {
+    /// Which widget this is. The first one has no name.
+    name: String,
+    /// What counts for it wherever it is.
+    base: Settings,
     frame: HWND,
     note: HWND,
     /// Gets the keyboard back afterwards.
     before: HWND,
     /// What will be saved. The widget's own ones stay as they are until then.
     positions: Positions,
-    bar: Bar,
+    ground: Ground,
+    /// What counts for it there.
+    settings: Settings,
+    budgets: CapacityBudgets,
+    metrics: FontMetrics,
     placement: Option<Placement>,
+    /// How far down a screen it is, as a share of the way.
+    down: f64,
     /// For drawing where there is no room.
     last: Option<(Placement, f64)>,
     held: Option<Held>,
@@ -49,17 +64,17 @@ pub struct Mover {
 /// The widget hangs on the mouse pointer.
 #[derive(Clone, Copy)]
 struct Held {
-    /// Where it was grabbed, as a share of its length.
-    grip: f64,
+    /// Where it was grabbed, as a share of its width and of its height.
+    grip: (f64, f64),
     pointer: POINT,
     /// The pointer is not on a taskbar.
     astray: bool,
 }
 
 impl Mover {
-    /// Whether the moving picture is on this taskbar at the moment.
-    pub fn is_on(&self, bar: &Bar) -> bool {
-        *bar == self.bar
+    /// Whether the moving picture stands in for this widget.
+    pub fn replaces(&self, view: &View) -> bool {
+        view.name == self.name && (!self.base.all_monitors || view.ground.is_same(&self.ground))
     }
 }
 
@@ -110,30 +125,39 @@ pub unsafe extern "system" fn frame_proc(
         ),
         WM_ACTIVATE if w.0 & 0xffff == WA_INACTIVE as usize => {
             // Handled later: this can arrive while the widget is busy.
-            if let Some(control) = super::running() {
-                Notify(control.0 as isize).post(MOVE_LEFT);
-            }
+            Notify(CONTROL.get()).post(MOVE_LEFT);
             return LRESULT(0);
         }
         _ => return DefWindowProcW(window, message, w, l),
     };
-    with_widget(|widget| {
-        if let Err(error) = widget.move_input(input) {
-            log!("moving failed: {error}");
-        }
-    });
+    with_widget(|widget| widget.move_input(input));
     LRESULT(0)
 }
 
 impl Widget {
-    /// Also ends moving, when the hotkey is pressed a second time.
-    pub fn start_moving(&mut self) -> Result<()> {
+    /// Also ends moving, when the hotkey is pressed a second time. `index` is
+    /// the widget that was clicked, if any.
+    pub fn start_moving(&mut self, index: Option<usize>) -> Result<()> {
         if self.mover.is_some() {
             return self.finish_moving(true);
         }
-        let Some(bar) = self.bar_for(&self.positions).cloned() else {
-            return Ok(());
+        let clicked = index.map(|index| &self.views[index]);
+        let name = clicked.map_or(String::new(), |view| view.name.clone());
+        let base = self.settings_of(&name);
+        let mut positions = self.places.of(&name).clone();
+        let home = self.home(&positions, &base);
+        // With a widget on every monitor, the one that was clicked moves.
+        let ground = match clicked.map(|view| view.ground.clone()) {
+            Some(ground) if !home.as_ref().is_some_and(|home| home.is_same(&ground)) => {
+                go_to(&mut positions, &base, &ground);
+                ground
+            }
+            _ => match home {
+                Some(home) => home,
+                None => return Ok(()),
+            },
         };
+        let (settings, budgets, metrics) = self.fitted(&name, &ground, &Default::default())?;
         let create = |extended: WINDOW_EX_STYLE| unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | extended,
@@ -152,13 +176,19 @@ impl Widget {
         };
         let frame = create(WINDOW_EX_STYLE(0))?;
         let note = create(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)?;
-        log!("moving");
+        log!("moving '{name}'");
         self.mover = Some(Mover {
+            down: floating_place(&positions, ground.monitor()).y,
+            name,
+            base,
             frame,
             note,
             before: unsafe { GetForegroundWindow() },
-            positions: self.positions.clone(),
-            bar,
+            positions,
+            ground,
+            settings,
+            budgets,
+            metrics,
             placement: None,
             last: None,
             held: None,
@@ -172,7 +202,7 @@ impl Widget {
             let _ = SetForegroundWindow(frame);
         }
         // Notes whether that worked.
-        self.redraw()
+        self.redraw_mover()
     }
 
     pub fn finish_moving(&mut self, keep: bool) -> Result<()> {
@@ -186,21 +216,32 @@ impl Widget {
             let _ = DestroyWindow(mover.note);
             let _ = DestroyWindow(mover.frame);
         }
-        let keep = keep && mover.placement.is_some() && mover.positions != self.positions;
+        let changed = mover.positions != *self.places.of(&mover.name);
+        let keep = keep && mover.placement.is_some() && changed;
         log!("moved: {keep}");
         if keep {
-            self.positions = mover.positions;
-            // The disk could be slow, and this thread must not wait.
-            let (config, positions) = (self.config.clone(), self.positions.clone());
-            std::thread::spawn(move || {
-                if let Err(error) = store::save_positions(&config, &positions) {
-                    log!("the position could not be saved: {error}");
-                }
-            });
+            *self.places.of_mut(&mover.name) = mover.positions;
+            self.save_places();
         }
-        self.forget_places();
+        for view in &mut self.views {
+            view.forget_place();
+            if view.name == mover.name {
+                // It was there the whole time, as far as anyone could see.
+                view.fade = Fade::shown();
+            }
+        }
         self.arrange()?;
         self.refresh()
+    }
+
+    pub fn save_places(&self) {
+        // The disk could be slow, and this thread must not wait.
+        let (path, places) = (self.path.clone(), self.places.clone());
+        std::thread::spawn(move || {
+            if let Err(error) = store::save_places(&path, &places) {
+                note!("the place could not be saved: {error}");
+            }
+        });
     }
 
     /// Another window is active now. A click elsewhere means "it's fine here".
@@ -214,12 +255,66 @@ impl Widget {
         }
     }
 
-    /// Cancels if the taskbar the widget is on has gone.
+    /// Cancels if what the widget is on has gone.
     pub fn follow_bars(&mut self) -> Result<()> {
-        match &self.mover {
-            Some(mover) if !self.bars.contains(&mover.bar) => self.finish_moving(false),
-            _ => Ok(()),
+        let Some(mover) = &self.mover else {
+            return Ok(());
+        };
+        let still_there = match &mover.ground {
+            Ground::Bar(bar) => self.bars.iter().any(|known| known.window == bar.window),
+            Ground::Screen(screen) => self.screens.iter().any(|known| known.path == screen.path),
+        };
+        if still_there {
+            Ok(())
+        } else {
+            self.finish_moving(false)
         }
+    }
+
+    /// What counts for a widget on a ground, and how large its text is there.
+    fn fitted(
+        &self,
+        name: &str,
+        ground: &Ground,
+        old: &CapacityBudgets,
+    ) -> Result<(Settings, CapacityBudgets, FontMetrics)> {
+        let settings = self.settings_for(name, ground.monitor());
+        let budgets = self.state.budgets_for(&settings, old);
+        let metrics = self.measure(&settings, &budgets)?;
+        Ok((settings, budgets, metrics))
+    }
+
+    /// Turns to another taskbar or screen, where other settings can count.
+    fn aim(&mut self, ground: Ground) -> Result<()> {
+        let Some(mover) = &self.mover else {
+            return Ok(());
+        };
+        if mover.ground.is_same(&ground) {
+            return Ok(());
+        }
+        let fitted = self.fitted(&mover.name, &ground, &mover.budgets)?;
+        if let Some(mover) = &mut self.mover {
+            (mover.settings, mover.budgets, mover.metrics) = fitted;
+            mover.ground = ground;
+        }
+        Ok(())
+    }
+
+    /// What is around the moving widget: the other ones keep their places.
+    fn around_mover(&self) -> Option<Geometry> {
+        let mover = self.mover.as_ref()?;
+        let bar = match &mover.ground {
+            Ground::Bar(bar) => bar,
+            Ground::Screen(screen) => return Some(taskbar::of_screen(screen)),
+        };
+        let mut geometry = self.geometries.get(&bar.window)?.clone();
+        let others = self
+            .views
+            .iter()
+            .filter(|view| view.name != mover.name && view.ground.is_same(&mover.ground))
+            .filter_map(|view| view.span);
+        geometry.taskbar.occupied.extend(others);
+        Some(geometry)
     }
 
     fn move_input(&mut self, input: Input) -> Result<()> {
@@ -230,15 +325,14 @@ impl Widget {
             Input::Grab(pointer) => {
                 let mut area = RECT::default();
                 unsafe { GetWindowRect(mover.frame, &mut area)? };
-                let geometry = self.geometries.get(&mover.bar.window);
-                let vertical = geometry.is_some_and(|g| g.taskbar.vertical);
-                let (at, start, end) = if vertical {
-                    (pointer.y, area.top, area.bottom)
-                } else {
-                    (pointer.x, area.left, area.right)
+                let share = |at: i32, start: i32, end: i32| {
+                    f64::from(at - start) / f64::from((end - start).max(1))
                 };
                 mover.held = Some(Held {
-                    grip: f64::from(at - start) / f64::from((end - start).max(1)),
+                    grip: (
+                        share(pointer.x, area.left, area.right),
+                        share(pointer.y, area.top, area.bottom),
+                    ),
                     pointer,
                     astray: false,
                 });
@@ -254,50 +348,69 @@ impl Widget {
         }
     }
 
-    fn drag(&mut self, held: Held) -> Result<()> {
-        let nearest = self
+    /// The taskbar or screen under the pointer.
+    fn under(&self, pointer: POINT) -> Option<Ground> {
+        let mover = self.mover.as_ref()?;
+        if mover.ground.floats() {
+            let nearest = self
+                .screens
+                .iter()
+                .min_by_key(|screen| distance(&screen.bounds, pointer))?;
+            return Some(Ground::Screen(nearest.clone()));
+        }
+        let known = self
             .bars
             .iter()
-            .filter_map(|bar| Some((bar, self.geometries.get(&bar.window)?)))
-            .min_by_key(|(_, geometry)| distance(&geometry.area, held.pointer))
-            .filter(|(_, geometry)| {
-                f64::from(distance(&geometry.area, held.pointer)) <= REACH * geometry.scale
-            })
-            .map(|(bar, geometry)| (bar.clone(), geometry.clone()));
-        let mut placement = None;
-        if let Some((_, geometry)) = &nearest {
-            let along = if geometry.taskbar.vertical {
-                held.pointer.y - geometry.area.top
+            .filter_map(|bar| Some((bar, self.geometries.get(&bar.window)?)));
+        let (bar, geometry) =
+            known.min_by_key(|(_, geometry)| distance(&geometry.area, pointer))?;
+        let near = f64::from(distance(&geometry.area, pointer)) <= REACH * geometry.scale;
+        near.then(|| Ground::Bar(bar.clone()))
+    }
+
+    fn drag(&mut self, held: Held) -> Result<()> {
+        let ground = self.under(held.pointer);
+        let astray = ground.is_none();
+        if let Some(ground) = ground {
+            self.aim(ground)?;
+        }
+        let geometry = self.around_mover();
+        let Some(mover) = &mut self.mover else {
+            return Ok(());
+        };
+        mover.held = Some(Held { astray, ..held });
+        mover.placement = None;
+        if let Some(geometry) = geometry.filter(|_| !astray) {
+            let (pointer, area) = (held.pointer, geometry.area);
+            let (along, grip) = if geometry.taskbar.vertical {
+                (pointer.y - area.top, held.grip.1)
             } else {
-                held.pointer.x - geometry.area.left
+                (pointer.x - area.left, held.grip.0)
             };
             let along = f64::from(along) / geometry.scale;
             // The widget can have another length there, which moves the grip.
-            let mut length = self.mover.as_ref().map_or(0.0, Mover::length);
+            let mut length = mover.length();
             for _ in 0..2 {
-                let start = along - held.grip * length;
-                placement = self.resolve(geometry.window, Spot::Offset(start), start)?;
-                let new = placement.as_ref().map_or(length, |p| p.position.length);
+                let start = along - grip * length;
+                mover.placement = mover.resolve(&geometry, Spot::Offset(start), start);
+                let new = mover.placement.as_ref();
+                let new = new.map_or(length, |found| found.position.length);
                 if new == length {
                     break;
                 }
                 length = new;
             }
-        }
-        if let Some(mover) = &mut self.mover {
-            mover.held = Some(Held {
-                astray: nearest.is_none(),
-                ..held
-            });
-            if let Some((bar, _)) = nearest {
-                mover.bar = bar;
+            if let (Some(found), true) = (&mover.placement, mover.ground.floats()) {
+                let height = found.layout.height * found.scale * geometry.scale;
+                let top = f64::from(pointer.y) - held.grip.1 * height;
+                mover.down = share_down(&geometry, height, top);
             }
-            mover.placement = placement;
         }
-        self.redraw()
+        self.redraw_mover()
     }
 
     fn release(&mut self) -> Result<()> {
+        let geometry = self.around_mover();
         let Some(mover) = &mut self.mover else {
             return Ok(());
         };
@@ -305,33 +418,32 @@ impl Widget {
             return Ok(());
         }
         // Without room it goes back to the last place that had some.
-        let geometry = self.geometries.get(&mover.bar.window);
-        if let (Some(placement), Some(geometry)) = (&mover.placement, geometry) {
-            let dropped = dropped(placement, geometry, placement::SNAP);
-            let monitor = &mover.bar.monitor.path;
-            mover.positions.record(&self.settings, monitor, dropped);
+        if let (Some(found), Some(geometry)) = (mover.placement.take(), geometry) {
+            mover.record(&found, &geometry, SNAP);
+            mover.placement = Some(found);
         }
         self.settle()
     }
 
     fn move_key(&mut self, key: VIRTUAL_KEY, precise: bool) -> Result<()> {
-        let metrics = self.metrics()?;
+        let geometry = self.around_mover();
         let Some(mover) = &mut self.mover else {
             return Ok(());
         };
         let step = if precise { 1.0 } else { STEP };
+        let floats = mover.ground.floats();
         let by = match key {
             VK_RETURN if mover.placement.is_some() => return self.finish_moving(true),
             VK_ESCAPE => return self.finish_moving(false),
             VK_HOME => {
-                mover.positions.clear(&self.settings);
+                mover.positions.clear(&mover.base);
                 return self.settle();
             }
             VK_TAB => {
-                let at = self.bars.iter().position(|bar| *bar == mover.bar);
-                let next = (at.unwrap_or(0) + 1) % self.bars.len().max(1);
-                if let Some(bar) = self.bars.get(next) {
-                    mover.positions.move_to(&self.settings, &bar.monitor.path);
+                if let Some(ground) = self.next_ground() {
+                    if let Some(mover) = &mut self.mover {
+                        go_to(&mut mover.positions, &mover.base, &ground);
+                    }
                 }
                 return self.settle();
             }
@@ -339,18 +451,37 @@ impl Widget {
             VK_RIGHT | VK_DOWN => step,
             _ => return Ok(()),
         };
-        let geometry = self.geometries.get(&mover.bar.window);
-        if let (Some(placement), Some(geometry)) = (&mover.placement, geometry) {
-            let from = placement.position.start;
+        let (Some(found), Some(geometry)) = (mover.placement.clone(), geometry) else {
+            return self.settle();
+        };
+        if floats && matches!(key, VK_UP | VK_DOWN) {
+            let height = found.layout.height * found.scale * geometry.scale;
+            let (top, way) = way_down(&geometry, height);
+            let now = top + mover.down * way;
+            mover.down = share_down(&geometry, height, now + by * geometry.scale);
+            mover.record(&found, &geometry, EXACT);
+        } else {
+            let from = found.position.start;
             let taskbar = &geometry.taskbar;
-            if let Some(next) = placement::step(&self.settings, taskbar, from, by, &metrics) {
+            if let Some(next) = placement::step(&mover.settings, taskbar, from, by, &mover.metrics)
+            {
                 // No snapping, or it would be impossible to step away again.
-                let dropped = dropped(&next, geometry, 0.5);
-                let monitor = &mover.bar.monitor.path;
-                mover.positions.record(&self.settings, monitor, dropped);
+                mover.record(&next, &geometry, EXACT);
             }
         }
         self.settle()
+    }
+
+    /// The taskbar or screen after the one with the moving widget.
+    fn next_ground(&self) -> Option<Ground> {
+        let mover = self.mover.as_ref()?;
+        let all: Vec<Ground> = if mover.ground.floats() {
+            self.screens.iter().cloned().map(Ground::Screen).collect()
+        } else {
+            self.bars.iter().cloned().map(Ground::Bar).collect()
+        };
+        let at = all.iter().position(|g| g.is_same(&mover.ground))?;
+        all.get((at + 1) % all.len()).cloned()
     }
 
     /// Shows the place that would be kept now.
@@ -358,52 +489,82 @@ impl Widget {
         let Some(mover) = &self.mover else {
             return Ok(());
         };
-        let Some(bar) = self.bar_for(&mover.positions).cloned() else {
+        let Some(ground) = self.home(&mover.positions, &mover.base) else {
             return self.finish_moving(false);
         };
-        let spot = mover.positions.spot(&self.settings, &bar.monitor.path);
-        let previous = mover.placement.as_ref().map_or(0.0, |p| p.position.start);
-        let placement = self.resolve(bar.window, spot, previous)?;
-        if let Some(mover) = &mut self.mover {
-            mover.bar = bar;
-            mover.placement = placement;
+        self.aim(ground)?;
+        let geometry = self.around_mover();
+        let Some(mover) = &mut self.mover else {
+            return Ok(());
+        };
+        if let Some(geometry) = geometry {
+            let monitor = mover.ground.monitor();
+            let floating = floating_place(&mover.positions, monitor);
+            let spot = if mover.ground.floats() {
+                Spot::Share(floating.x)
+            } else {
+                mover.positions.spot(&mover.settings, &monitor.path)
+            };
+            let previous = mover.placement.as_ref();
+            let previous = previous.map_or(0.0, |found| found.position.start);
+            mover.down = floating.y;
+            mover.placement = mover.resolve(&geometry, spot, previous);
         }
-        self.redraw()
+        self.redraw_mover()
     }
 
     /// New readings, or a change on a taskbar.
     pub fn refresh_mover(&mut self) -> Result<()> {
-        match &self.mover {
-            None => Ok(()),
-            Some(mover) => match mover.held {
-                Some(held) => self.drag(held),
-                None => self.settle(),
-            },
+        let Some(mover) = &self.mover else {
+            return Ok(());
+        };
+        let budgets = self.state.budgets_for(&mover.settings, &mover.budgets);
+        let metrics = if budgets == mover.budgets {
+            None
+        } else {
+            Some(self.measure(&mover.settings, &budgets)?)
+        };
+        let held = mover.held;
+        if let (Some(mover), Some(metrics)) = (&mut self.mover, metrics) {
+            mover.budgets = budgets;
+            mover.metrics = metrics;
+        }
+        match held {
+            Some(held) => self.drag(held),
+            None => self.settle(),
         }
     }
 
-    fn redraw(&mut self) -> Result<()> {
+    fn redraw_mover(&mut self) -> Result<()> {
+        let now = Instant::now();
         for index in 0..self.views.len() {
-            self.draw(index)?;
+            self.draw(index, now)?;
         }
+        let Some(geometry) = self.around_mover() else {
+            return Ok(()); // The scan is on its way.
+        };
+        let several = if self.fallback || self.mover.as_ref().is_some_and(|m| m.ground.floats()) {
+            self.screens.len() > 1
+        } else {
+            self.bars.len() > 1
+        };
         let Some(mover) = &mut self.mover else {
             return Ok(());
-        };
-        let Some(geometry) = self.geometries.get(&mover.bar.window) else {
-            return Ok(()); // The scan is on its way.
         };
         if let Some(placement) = &mover.placement {
             mover.last = Some((placement.clone(), geometry.scale));
         }
         mover.active |= unsafe { GetForegroundWindow() } == mover.frame;
-        let mover = self.mover.as_ref().expect("checked above");
+        let Some(mover) = &self.mover else {
+            return Ok(());
+        };
         let mut frame = RECT::default();
         if let Some((shown, pixels)) = &mover.last {
-            let (layout, font) = self.fit(shown, *pixels)?;
-            let palette = Palette::resolve(&self.settings, self.theme);
+            let (layout, font) = self.fit(&mover.settings, shown, *pixels)?;
+            let palette = Palette::resolve(&mover.settings, self.theme);
             let scene = self
                 .state
-                .scene(&layout, &self.settings, &palette, Instant::now());
+                .scene(&layout, &mover.settings, &palette, now, None);
             // A column is as wide as its taskbar: there is no space around it.
             let margin = if geometry.taskbar.vertical {
                 0
@@ -412,45 +573,47 @@ impl Widget {
             };
             let (color, corner) = match &mover.placement {
                 Some(placement) => {
-                    let (x, y) = placement.corner(&geometry.taskbar, geometry.scale);
-                    let area = geometry.area;
                     let color = Color {
                         a: 255,
                         ..palette.graph
                     };
-                    (color, (area.left + x as i32, area.top + y as i32))
+                    (color, mover.corner(&geometry, placement, &layout))
                 }
-                None => (NO_ROOM, mover.unplaced(geometry, &layout)),
+                None => (NO_ROOM, mover.unplaced(&geometry, &layout)),
             };
             let corner = POINT {
-                x: corner.0 - margin,
-                y: corner.1 - margin,
+                x: corner.x - margin,
+                y: corner.y - margin,
             };
-            let surface =
-                self.renderer
-                    .draw(&layout, &scene, &font, Some(Backdrop { color, margin }))?;
+            let around = Around {
+                backdrop: Some(Backdrop { color, margin }),
+                solid: false,
+            };
+            let surface = self
+                .renderer
+                .draw((&layout).into(), &scene, &font, around)?;
             frame = RECT {
                 left: corner.x,
                 top: corner.y,
                 right: corner.x + surface.width,
                 bottom: corner.y + surface.height,
             };
-            show_surface(mover.frame, surface, corner)?;
+            show_surface(mover.frame, surface, corner, u8::MAX)?;
         }
-        let lines = mover.words(geometry, self.bars.len() > 1);
+        let lines = mover.words(&geometry, several);
         let note = self.renderer.draw_note(
             &lines,
-            &self.settings.font_family,
+            &mover.settings.font_family,
             geometry.scale,
             self.theme.light,
         )?;
         let corner = beside(
             frame,
             (note.width, note.height),
-            geometry,
-            mover.bar.monitor.bounds,
+            &geometry,
+            mover.ground.monitor().bounds,
         );
-        show_surface(mover.note, note, corner)?;
+        show_surface(mover.note, note, corner, u8::MAX)?;
         unsafe {
             SetWindowPos(
                 mover.note,
@@ -472,59 +635,151 @@ impl Mover {
             .map_or(0.0, |(placement, _)| placement.position.length)
     }
 
+    fn resolve(&self, geometry: &Geometry, spot: Spot, previous: f64) -> Option<Placement> {
+        let preferred = Preferred { spot, previous };
+        placement::resolve(&self.settings, &geometry.taskbar, preferred, &self.metrics)
+    }
+
+    /// Notes a place as the one to keep.
+    fn record(&mut self, found: &Placement, geometry: &Geometry, within: f64) {
+        let monitor = self.ground.monitor().path.clone();
+        if self.ground.floats() {
+            let place = Floating {
+                monitor,
+                x: found.share(&geometry.taskbar),
+                y: self.down,
+            };
+            self.positions.float_at(&self.base, place);
+        } else {
+            let at = dropped(found, geometry, within);
+            self.positions
+                .record(&self.base, &self.settings, &monitor, at);
+        }
+    }
+
+    /// The top left corner on the screen.
+    fn corner(&self, geometry: &Geometry, found: &Placement, layout: &Layout) -> POINT {
+        if self.ground.floats() {
+            return floating_corner(geometry, found, layout, self.down);
+        }
+        let (x, y) = found.corner(&geometry.taskbar, geometry.scale);
+        POINT {
+            x: geometry.area.left + x as i32,
+            y: geometry.area.top + y as i32,
+        }
+    }
+
     /// Without room: at the pointer, or else at the start of the taskbar.
-    fn unplaced(&self, geometry: &Geometry, layout: &barometer_core::layout::Layout) -> (i32, i32) {
+    fn unplaced(&self, geometry: &Geometry, layout: &Layout) -> POINT {
         let (width, height) = (layout.width, layout.height);
         match self.held {
             Some(held) => {
                 let (x, y) = if geometry.taskbar.vertical {
-                    (width / 2.0, held.grip * height)
+                    (width / 2.0, held.grip.1 * height)
                 } else {
-                    (held.grip * width, height / 2.0)
+                    (held.grip.0 * width, height / 2.0)
                 };
-                (held.pointer.x - x as i32, held.pointer.y - y as i32)
+                POINT {
+                    x: held.pointer.x - x as i32,
+                    y: held.pointer.y - y as i32,
+                }
             }
-            None => (geometry.area.left, geometry.area.top),
+            None => POINT {
+                x: geometry.area.left,
+                y: geometry.area.top,
+            },
         }
     }
 
     fn words(&self, geometry: &Geometry, several: bool) -> Vec<&'static str> {
         if self.held.is_some_and(|held| held.astray) {
-            return vec!["Drop it on a taskbar"];
+            return vec![tr("Drop it on a taskbar")];
         }
         let Some(placement) = &self.placement else {
-            return vec!["There is no room here"];
+            return vec![tr("There is no room here")];
         };
-        let within = if self.held.is_some() {
-            placement::SNAP
-        } else {
-            0.5
-        };
+        let within = if self.held.is_some() { SNAP } else { EXACT };
         let place = placement.place(&geometry.taskbar, within);
         let place = place.map(|place| match place {
-            Place::BeforeStart => "Stays before the Start button",
-            Place::AfterApps => "Stays after the app buttons",
-            Place::BesideTray => "Stays beside the notification area",
+            Place::BeforeStart => tr("Stays before the Start button"),
+            Place::AfterApps => tr("Stays after the app buttons"),
+            Place::BesideTray => tr("Stays beside the notification area"),
             Place::Offset => "",
         });
         if self.held.is_some() {
-            return vec![place.unwrap_or("Let go to put it here")];
+            return vec![place.unwrap_or(tr("Let go to put it here"))];
         }
         vec![
-            place.unwrap_or("Drag the widget, or use the arrow keys"),
+            place.unwrap_or(tr("Drag the widget, or use the arrow keys")),
             if several {
-                "Enter: keep     Esc: cancel     Home: reset     Tab: next screen"
+                tr("Enter: keep     Esc: cancel     Home: reset     Tab: next screen")
             } else {
-                "Enter: keep     Esc: cancel     Home: reset"
+                tr("Enter: keep     Esc: cancel     Home: reset")
             },
         ]
     }
 }
 
-fn dropped(placement: &Placement, geometry: &Geometry, within: f64) -> Dropped {
+/// Notes another taskbar or screen as the one with the widget.
+fn go_to(positions: &mut Positions, base: &Settings, ground: &Ground) {
+    let monitor = ground.monitor();
+    if ground.floats() {
+        let place = floating_place(positions, monitor);
+        positions.float_at(base, place);
+    } else {
+        positions.move_to(base, &monitor.path);
+    }
+}
+
+/// How to remember where a widget is on a taskbar.
+pub fn dropped(placement: &Placement, geometry: &Geometry, within: f64) -> Dropped {
     match placement.place(&geometry.taskbar, within) {
         Some(place) => Dropped::At(place),
         None => Dropped::Share(placement.share(&geometry.taskbar)),
+    }
+}
+
+/// Where a widget floats on a screen: at the bottom right until it is moved.
+pub fn floating_place(positions: &Positions, monitor: &Monitor) -> Floating {
+    let place = positions.floating();
+    Floating {
+        monitor: monitor.path.clone(),
+        x: place.map_or(1.0, |place| place.x),
+        y: place.map_or(1.0, |place| place.y),
+    }
+}
+
+/// The highest place on a screen for something this tall, and how far down it
+/// could go from there, in physical pixels.
+fn way_down(geometry: &Geometry, height: f64) -> (f64, f64) {
+    let edge = CLEARANCE * geometry.scale;
+    let top = f64::from(geometry.area.top) + edge;
+    let bottom = f64::from(geometry.area.bottom) - edge - height;
+    (top, (bottom - top).max(0.0))
+}
+
+/// The share of that way at which something has its upper edge here.
+pub fn share_down(geometry: &Geometry, height: f64, y: f64) -> f64 {
+    let (top, way) = way_down(geometry, height);
+    if way > 0.0 {
+        ((y - top) / way).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The top left corner of a floating widget. `layout` is in physical pixels.
+pub fn floating_corner(
+    geometry: &Geometry,
+    found: &Placement,
+    layout: &Layout,
+    down: f64,
+) -> POINT {
+    let (x, _) = found.corner(&geometry.taskbar, geometry.scale);
+    let (top, way) = way_down(geometry, layout.height);
+    POINT {
+        x: geometry.area.left + x as i32,
+        y: (top + way * down).round() as i32,
     }
 }
 
@@ -545,11 +800,11 @@ fn beside(frame: RECT, size: (i32, i32), geometry: &Geometry, monitor: RECT) -> 
         };
         (x, middle_y - size.1 / 2)
     } else {
-        let at_the_top = area.top <= monitor.top;
-        let y = if at_the_top {
+        let above = frame.top - gap - size.1;
+        let y = if above < monitor.top {
             frame.bottom + gap
         } else {
-            frame.top - gap - size.1
+            above
         };
         (middle_x - size.0 / 2, y)
     };
@@ -559,5 +814,63 @@ fn beside(frame: RECT, size: (i32, i32), geometry: &Geometry, monitor: RECT) -> 
             .max(monitor.left + edge),
         y: y.min(monitor.bottom - size.1 - edge)
             .max(monitor.top + edge),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen() -> Geometry {
+        Geometry {
+            window: 0,
+            scale: 1.25,
+            area: RECT {
+                left: 1920,
+                top: 100,
+                right: 3840,
+                bottom: 1140,
+            },
+            taskbar: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_floating_widget_stays_on_its_screen() {
+        let screen = screen();
+        let edge = 7.5;
+        for share in [0.0, 0.3, 1.0] {
+            let (top, way) = way_down(&screen, 60.0);
+            let y = top + way * share;
+            assert!(y >= 100.0 + edge && y + 60.0 <= 1140.0 - edge);
+            assert!((share_down(&screen, 60.0, y) - share).abs() < 1e-9);
+        }
+        assert_eq!(share_down(&screen, 60.0, -500.0), 0.0);
+        assert_eq!(share_down(&screen, 60.0, 5000.0), 1.0);
+        // Taller than the screen.
+        assert_eq!(share_down(&screen, 2000.0, 300.0), 0.0);
+    }
+
+    #[test]
+    fn the_note_stays_visible() {
+        let monitor = RECT {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1200,
+        };
+        let at = |left, top| RECT {
+            left,
+            top,
+            right: left + 300,
+            bottom: top + 60,
+        };
+        for frame in [at(1920, 0), at(3540, 1140), at(2500, 600)] {
+            let corner = beside(frame, (250, 40), &screen(), monitor);
+            assert!(corner.x >= 1920 && corner.x + 250 <= 3840);
+            assert!(corner.y >= 0 && corner.y + 40 <= 1200);
+            // It doesn't cover the widget.
+            assert!(corner.y + 40 <= frame.top || corner.y >= frame.bottom);
+        }
     }
 }
