@@ -1,15 +1,19 @@
-//! GPU usage and memory, from performance counters.
+//! GPU usage and memory, from performance counters. Also of AI chips, which
+//! Windows counts in the same way.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
 
+use barometer_core::explain::Missing;
 use barometer_core::metrics::{Memory, Snapshot, GIB};
+use barometer_core::reading::{Reading, Slot, Value};
 use barometer_core::settings::Settings;
 
 use super::adapter::{Adapter, Selection};
-use super::pdh::{Counter, Failure, Query};
+use super::pdh::{Counter, Failure, Item, Query};
+use super::Needs;
 
 const USAGE: PCWSTR = w!("\\GPU Engine(*)\\Utilization Percentage");
 const DEDICATED: PCWSTR = w!("\\GPU Adapter Memory(*)\\Dedicated Usage");
@@ -42,6 +46,8 @@ pub struct Gpu {
     failures: u32,
     invalid_samples: u32,
     probe: Option<Probe>,
+    /// Of the last sample, for every card.
+    engines: Option<Items>,
 }
 
 enum Usage {
@@ -52,10 +58,14 @@ enum Usage {
     Invalid,
 }
 
-fn read_usage(counter: Counter, adapter: &Adapter) -> Result<Usage, Failure> {
-    let items = match counter.items() {
+type Items = Result<Vec<Item>, Failure>;
+
+/// The busiest engine, of those with this in their name.
+fn usage(items: &Items, adapter: &Adapter, engine: &str) -> Result<Usage, Failure> {
+    let items = match items {
         Err(Failure::Empty) => return Ok(Usage::Absent),
-        other => other?,
+        Err(failure) => return Err(*failure),
+        Ok(items) => items,
     };
     let key = adapter.counter_key();
     let mut engines: HashMap<String, f64> = HashMap::new();
@@ -65,6 +75,9 @@ fn read_usage(counter: Counter, adapter: &Adapter) -> Result<Usage, Failure> {
         // same engine is listed once per process.
         let name = item.name.to_ascii_lowercase();
         let Some(at) = name.find(&key) else { continue };
+        if !name[at..].contains(engine) {
+            continue;
+        }
         listed = true;
         if let Some(value) = item.value {
             *engines.entry(name[at..].to_owned()).or_default() += value;
@@ -77,17 +90,28 @@ fn read_usage(counter: Counter, adapter: &Adapter) -> Result<Usage, Failure> {
     })
 }
 
-fn read_memory(counter: Counter, adapter: &Adapter) -> Result<Option<f64>, Failure> {
-    let items = match counter.items() {
+fn memory(items: &Items, adapter: &Adapter) -> Result<Option<f64>, Failure> {
+    let items = match items {
         Err(Failure::Empty) => return Ok(None),
-        other => other?,
+        Err(failure) => return Err(*failure),
+        Ok(items) => items,
     };
     let key = adapter.counter_key();
     Ok(items
-        .into_iter()
+        .iter()
         .filter(|item| item.name.to_ascii_lowercase().contains(&key))
         .filter_map(|item| item.value)
         .reduce(|a, b| a + b))
+}
+
+/// Of the memory that this card uses.
+fn share(used: f64, total: u64) -> Option<Memory> {
+    let (used_gib, total_gib) = (used / GIB, total as f64 / GIB);
+    (total > 0).then(|| Memory {
+        percent: (used_gib / total_gib * 100.0).clamp(0.0, 100.0),
+        used_gib,
+        total_gib,
+    })
 }
 
 impl Gpu {
@@ -138,10 +162,12 @@ impl Gpu {
     pub fn read(
         &mut self,
         snapshot: &mut Snapshot,
-        settings: &Settings,
+        needs: &Needs,
         selection: &mut Selection,
         now: Instant,
     ) {
+        let settings = &needs.settings;
+        self.engines = None;
         if self.prime(now) {
             return;
         }
@@ -171,18 +197,18 @@ impl Gpu {
             (dedicated, adapter.dedicated)
         };
 
-        let used = memory_counter.map_or(Ok(None), |c| read_memory(c, &adapter));
+        snapshot.card.clone_from(&adapter.name);
+        let used = memory_counter.map_or(Ok(None), |c| memory(&c.items(), &adapter));
         if let Ok(Some(used)) = used {
-            if total > 0 {
-                let (used_gib, total_gib) = (used / GIB, total as f64 / GIB);
-                snapshot.vram = Some(Memory {
-                    percent: (used_gib / total_gib * 100.0).clamp(0.0, 100.0),
-                    used_gib,
-                    total_gib,
-                });
-            }
+            snapshot.vram = share(used, total);
         }
-        let usage = usage_counter.map(|c| read_usage(c, &adapter));
+        let engines = usage_counter.map(Counter::items);
+        if let Some(engines) = &engines {
+            let memories = [dedicated, shared];
+            read_others(snapshot, needs, selection, &adapter, engines, memories);
+        }
+        let usage = engines.as_ref().map(|items| usage(items, &adapter, ""));
+        self.engines = engines;
         match usage {
             Some(Ok(Usage::Percent(percent))) => snapshot.gpu = Some(percent),
             // Its memory counter works, so the card is there and just idle.
@@ -207,6 +233,15 @@ impl Gpu {
         }
         if memory_counter.is_some() && total > 0 && matches!(used, Ok(None)) {
             self.check_missing_card(&adapter, use_shared, selection, now);
+        }
+    }
+
+    /// How busy any card was in the last sample, in percent.
+    pub fn busy(&self, adapter: &Adapter) -> Option<f64> {
+        match usage(self.engines.as_ref()?, adapter, "") {
+            Ok(Usage::Percent(percent)) => Some(percent),
+            Ok(Usage::Absent) => Some(0.0),
+            Ok(Usage::Invalid) | Err(_) => None,
         }
     }
 
@@ -248,7 +283,7 @@ impl Gpu {
             query
                 .add(if shared { SHARED } else { DEDICATED })
                 .filter(|_| query.collect().is_ok())
-                .is_some_and(|counter| matches!(read_memory(counter, adapter), Ok(Some(_))))
+                .is_some_and(|counter| matches!(memory(&counter.items(), adapter), Ok(Some(_))))
         });
         if visible {
             self.reopen(selection, now);
@@ -269,7 +304,7 @@ impl Gpu {
                 return;
             }
             let works = probe.query.collect().is_ok()
-                && matches!(read_usage(probe.usage, adapter), Ok(Usage::Percent(_)));
+                && matches!(usage(&probe.usage.items(), adapter, ""), Ok(Usage::Percent(_)));
             self.probe = None;
             if works {
                 self.reopen(selection, now);
@@ -289,5 +324,101 @@ impl Gpu {
                 ready_at: now + Duration::from_secs(settings.update_interval as u64),
             })
         });
+    }
+}
+
+/// Other cards than the chosen one, video, and the AI chip.
+fn read_others(
+    snapshot: &mut Snapshot,
+    needs: &Needs,
+    selection: &Selection,
+    chosen: &Adapter,
+    engines: &Items,
+    [dedicated, shared]: [Option<Counter>; 2],
+) {
+    let find = |slot: &Slot| match slot.source.as_str() {
+        "" => Ok(chosen),
+        name => selection
+            .other(name)
+            .ok_or_else(|| Missing::NoCard(name.into())),
+    };
+    let busy = |adapter: &Adapter, engine: &str| match usage(engines, adapter, engine) {
+        Ok(Usage::Percent(percent)) => Ok(Value::number(percent).named(&adapter.name)),
+        // Engines that nothing uses aren't listed.
+        Ok(Usage::Absent) => Ok(Value::number(0.0).named(&adapter.name)),
+        Ok(Usage::Invalid) | Err(_) => Err(Missing::Waiting),
+    };
+    for (reading, engine) in [
+        (Reading::GpuUse, ""),
+        (Reading::GpuEncode, "videoencode"),
+        (Reading::GpuDecode, "videodecode"),
+    ] {
+        for slot in needs.of(reading) {
+            if reading == Reading::GpuUse && slot.source.is_empty() {
+                continue;
+            }
+            let value = find(slot).and_then(|adapter| busy(adapter, engine));
+            snapshot.more.insert(slot.clone(), value);
+        }
+    }
+    for slot in needs.of(Reading::Vram).filter(|s| !s.source.is_empty()) {
+        let value = find(slot).and_then(|adapter| {
+            let (counter, total) = if adapter.uses_shared_memory(&needs.settings) {
+                (shared, adapter.shared)
+            } else {
+                (dedicated, adapter.dedicated)
+            };
+            counter
+                .and_then(|c| memory(&c.items(), adapter).ok().flatten())
+                .and_then(|used| share(used, total))
+                .map(|memory| Value::from(memory).named(&adapter.name))
+                .ok_or(Missing::NotReported)
+        });
+        snapshot.more.insert(slot.clone(), value);
+    }
+    if needs.has(Reading::NpuUse) {
+        let chip = selection.all().iter().find(|a| a.compute_only);
+        let value = chip
+            .ok_or(Missing::NoHardware("AI chip"))
+            .and_then(|chip| busy(chip, ""));
+        snapshot.more.insert(Reading::NpuUse.into(), value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::LUID;
+
+    #[test]
+    fn adds_up_processes_and_takes_the_busiest_engine() {
+        let item = |name: &str, value: f64| Item {
+            name: format!("pid_{name}"),
+            value: Some(value),
+        };
+        let engines: Items = Ok(vec![
+            item("1_luid_0x00000000_0x0000AAAA_phys_0_eng_0_engtype_3D", 20.0),
+            item("2_luid_0x00000000_0x0000AAAA_phys_0_eng_0_engtype_3D", 15.0),
+            item("2_luid_0x00000000_0x0000AAAA_phys_0_eng_5_engtype_VideoEncode", 7.0),
+            item("2_luid_0x00000000_0x0000BBBB_phys_0_eng_0_engtype_3D", 90.0),
+        ]);
+        let card = |low| Adapter {
+            luid: LUID {
+                LowPart: low,
+                HighPart: 0,
+            },
+            ..Adapter::default()
+        };
+        let percent = |low, engine| match usage(&engines, &card(low), engine) {
+            Ok(Usage::Percent(percent)) => Some(percent),
+            _ => None,
+        };
+        assert_eq!(percent(0xAAAA, ""), Some(35.0));
+        assert_eq!(percent(0xAAAA, "videoencode"), Some(7.0));
+        assert_eq!(percent(0xBBBB, ""), Some(90.0));
+        assert_eq!(percent(0xBBBB, "videodecode"), None);
+        let half = share(4.0 * GIB, 8 << 30).unwrap();
+        assert_eq!((half.percent, half.used_gib), (50.0, 4.0));
+        assert!(share(1.0, 0).is_none());
     }
 }

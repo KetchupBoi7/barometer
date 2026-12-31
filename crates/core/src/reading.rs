@@ -40,6 +40,37 @@ pub enum Kind {
     Extra,
 }
 
+impl Kind {
+    const KEYS: [(Self, &'static str); 15] = [
+        (Self::Percent, "percent"),
+        (Self::Temperature, "celsius"),
+        (Self::Frequency, "megahertz"),
+        (Self::Power, "watts"),
+        (Self::Memory, "memory"),
+        (Self::Size, "gibibytes"),
+        (Self::Rate, "bytesPerSecond"),
+        (Self::Fan, "rpm"),
+        (Self::Frames, "framesPerSecond"),
+        (Self::Delay, "milliseconds"),
+        (Self::Duration, "seconds"),
+        (Self::Flag, "flag"),
+        (Self::Text, "text"),
+        (Self::Other, "other"),
+        (Self::Extra, "extra"),
+    ];
+
+    /// For other programs, which need to know what a number means.
+    pub fn key(self) -> &'static str {
+        let found = Self::KEYS.iter().find(|(kind, _)| *kind == self);
+        found.map_or("other", |(_, key)| key)
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        let found = Self::KEYS.iter().find(|(_, k)| *k == key)?;
+        Some(found.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     Processor,
@@ -385,6 +416,15 @@ mod tests {
             // A graph needs numbers that go up and down.
             assert!(!reading.has_graph() || about.kind != Kind::Text);
         }
+    }
+
+    #[test]
+    fn kinds_have_names() {
+        for reading in Reading::ALL {
+            let kind = reading.kind();
+            assert_eq!(Kind::from_key(kind.key()), Some(kind));
+        }
+        assert_eq!(Kind::from_key("degrees"), None);
     }
 
     #[test]

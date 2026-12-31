@@ -56,7 +56,7 @@ impl Sum {
     }
 
     fn pair(&self) -> Option<Pair> {
-        (self.count > 0.0).then(|| (self.sum / self.count, self.highest))
+        (self.count > 0.0).then_some((self.sum / self.count, self.highest))
     }
 }
 

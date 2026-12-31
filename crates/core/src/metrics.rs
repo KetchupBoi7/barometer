@@ -54,6 +54,17 @@ pub struct Network {
     pub up: f64,
 }
 
+/// All processes of the same program together.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct App {
+    /// Without `.exe`.
+    pub name: String,
+    /// Percent of the whole processor.
+    pub cpu: f64,
+    /// GiB that belong to it alone.
+    pub memory: f64,
+}
+
 /// `None` always means "unavailable", never zero.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
@@ -71,6 +82,8 @@ pub struct Snapshot {
     pub card: String,
     /// Everything else that was asked for, and why a reading is missing.
     pub more: BTreeMap<Slot, Result<Value, Missing>>,
+    /// What runs, only while someone looks at the details.
+    pub apps: Vec<App>,
 }
 
 impl Snapshot {
@@ -88,6 +101,7 @@ impl Snapshot {
             gpu_temp_provider: TemperatureProvider::None,
             card: String::new(),
             more: BTreeMap::new(),
+            apps: Vec::new(),
         }
     }
 

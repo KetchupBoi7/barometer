@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::programs::{Found, HWINFO};
+
 /// Which HWiNFO readings to use. Empty filters choose automatically.
 #[derive(Clone, Copy, Debug)]
 pub struct Choice<'a> {
@@ -28,7 +30,10 @@ pub fn cpu_score(sensor: &str, label: &str, filter: &str) -> Option<i32> {
     if !is_cpu || has(&sensor, &["pch", "chipset"]) {
         return None;
     }
-    if has(&label, &["vrm", "ccd", "iod", "soc", "l3 cache"]) {
+    if has(
+        &label,
+        &["vrm", "ccd", "iod", "soc", "l3 cache", "distance to"],
+    ) {
         return None;
     }
     let ranked = [
@@ -37,6 +42,7 @@ pub fn cpu_score(sensor: &str, label: &str, filter: &str) -> Option<i32> {
         ("cpu package", 900),
         ("package temperature", 850),
         ("cpu temperature", 800),
+        ("hottest core", 750),
         ("core temperatures", 700),
         ("temperature", 400),
     ];
@@ -105,7 +111,7 @@ fn identity(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn adapter_score(sensor: &str, adapter: &str) -> Option<i32> {
+pub(crate) fn adapter_score(sensor: &str, adapter: &str) -> Option<i32> {
     let adapter = identity(adapter);
     if adapter.is_empty() {
         return Some(0);
@@ -340,35 +346,51 @@ impl<'a> SharedMemory<'a> {
         })
     }
 
-    /// Offers every temperature to `picker`. `decode` turns names into text,
-    /// because their encoding depends on the system.
-    pub fn pick(&self, picker: &mut Picker, decode: impl Fn(&[u8]) -> String) {
+    /// Calls `each` with every reading: whether it is a temperature, the names
+    /// of its sensor and of itself, its unit, and its value. The names are the
+    /// original ones, so renaming a sensor in HWiNFO is harmless.
+    fn each(&self, mut each: impl FnMut(bool, &[u8], &[u8], &[u8], f64)) {
         for index in 0..self.readings.count {
             let Some(row) = self.readings.row(self.bytes, index) else {
                 return;
             };
-            if u32_at(row, 0) != Some(TEMPERATURE) {
-                continue;
+            let sensor = u32_at(row, 4)
+                .and_then(|sensor| self.sensors.row(self.bytes, sensor as usize))
+                .map(|sensor| text_at(sensor, 8, 128));
+            let value = row[284..292].try_into().map(f64::from_le_bytes);
+            if let (Some(kind @ 1..), Some(sensor), Ok(value)) = (u32_at(row, 0), sensor, value) {
+                let (label, unit) = (text_at(row, 12, 128), text_at(row, 268, 16));
+                each(kind == TEMPERATURE, sensor, label, unit, value);
             }
-            let Some(sensor) =
-                u32_at(row, 4).and_then(|sensor| self.sensors.row(self.bytes, sensor as usize))
-            else {
-                continue;
-            };
-            let Ok(value) = row[284..292].try_into().map(f64::from_le_bytes) else {
-                continue;
-            };
-            let Some(celsius) = raw_unit(&row[268..284]).and_then(|unit| to_celsius(value, unit))
-            else {
-                continue;
-            };
-            // The original names, so renaming a sensor in HWiNFO is harmless.
-            picker.offer(
-                &decode(text_at(sensor, 8, 128)),
-                &decode(text_at(row, 12, 128)),
-                celsius,
-            );
         }
+    }
+
+    /// Offers every temperature to `picker`. `decode` turns names into text,
+    /// because their encoding depends on the system.
+    pub fn pick(&self, picker: &mut Picker, decode: impl Fn(&[u8]) -> String) {
+        self.each(|temperature, sensor, label, unit, value| {
+            let celsius = raw_unit(unit).and_then(|unit| to_celsius(value, unit));
+            if let Some(celsius) = celsius.filter(|_| temperature) {
+                picker.offer(&decode(sensor), &decode(label), celsius);
+            }
+        });
+    }
+
+    /// Everything HWiNFO shares.
+    pub fn found(&self, decode: impl Fn(&[u8]) -> String) -> Vec<Found> {
+        let mut found = Vec::new();
+        self.each(|temperature, sensor, label, unit, value| {
+            let text = decode(unit);
+            let unit = match raw_unit(unit) {
+                Some(unit) if temperature => unit,
+                _ => &text,
+            };
+            if value.is_finite() {
+                let (sensor, label) = (decode(sensor), decode(label));
+                found.push(Found::new(HWINFO, &sensor, &label, unit, value));
+            }
+        });
+        found
     }
 }
 

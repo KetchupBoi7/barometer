@@ -185,7 +185,7 @@ impl Engine {
     /// No notifications or sounds for this long. Zero ends an earlier snooze.
     pub fn snooze(&mut self, now: Instant, minutes: i32) {
         let time = Duration::from_secs(minutes.max(0) as u64 * 60);
-        self.snoozed_until = Some(now + time).filter(|_| minutes > 0);
+        self.snoozed_until = (minutes > 0).then(|| now + time);
     }
 
     pub fn snoozed(&self, now: Instant) -> bool {

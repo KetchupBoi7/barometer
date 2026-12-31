@@ -28,6 +28,8 @@ pub enum Missing {
     /// Something has to be entered first.
     NotSet(&'static str),
     TurnedOff,
+    /// Nothing is wrong, there just is nothing to show, as this says.
+    Idle(&'static str),
     /// What went wrong, in the words of whoever said it.
     Failed(String),
 }
@@ -52,6 +54,7 @@ impl Missing {
             }
             Self::NotSet(what) => fill(tr("Enter {} first."), &[tr(what)]),
             Self::TurnedOff => tr("It is turned off in the settings.").into(),
+            Self::Idle(why) => tr(why).into(),
             Self::Failed(why) => why.clone(),
         }
     }

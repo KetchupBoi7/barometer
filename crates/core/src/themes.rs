@@ -62,9 +62,11 @@ pub const ALL: [Theme; 9] = [
     },
 ];
 
-/// With the first and the last day, as month and day. A month may end later than
-/// it really does.
-const SEASONS: [(Theme, (u32, u32), (u32, u32)); 6] = [
+/// A month and a day in it.
+type Day = (u32, u32);
+
+/// With the first and the last day. A month may end later than it really does.
+const SEASONS: [(Theme, Day, Day); 6] = [
     (
         Theme {
             name: "Holidays",

@@ -3,6 +3,7 @@
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
+use barometer_core::notes::Notes;
 use barometer_core::positions::Positions;
 use barometer_core::settings::Settings;
 
@@ -63,6 +64,26 @@ pub fn load_positions(config: &Path, settings: &Settings) -> Positions {
 
 pub fn save_positions(config: &Path, positions: &Positions) -> Result<()> {
     replace(&positions_path(config), &positions.to_toml())
+}
+
+fn notes_path(config: &Path) -> PathBuf {
+    config.with_extension("notes.toml")
+}
+
+pub fn load_notes(config: &Path) -> Notes {
+    let text = std::fs::read_to_string(notes_path(config)).unwrap_or_default();
+    Notes::from_toml(&text)
+}
+
+/// Reads them again first, because the settings window changes them too.
+pub fn change_notes(config: &Path, change: impl FnOnce(&mut Notes)) -> Result<()> {
+    let old = load_notes(config);
+    let mut notes = old.clone();
+    change(&mut notes);
+    if notes == old {
+        return Ok(());
+    }
+    replace(&notes_path(config), &notes.to_toml())
 }
 
 /// Keeps a copy of a damaged file before it is replaced.

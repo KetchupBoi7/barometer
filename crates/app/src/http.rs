@@ -1,4 +1,4 @@
-//! Downloads over HTTPS with Windows' own client, which also brings its
+//! Fetches things with Windows' own web client, which also brings its
 //! certificate checks and proxy settings.
 
 use std::ffi::c_void;
@@ -9,6 +9,7 @@ use windows::Win32::Networking::WinHttp::*;
 
 /// How long each step may take, in milliseconds.
 const PATIENCE: i32 = 15_000;
+const NEAR_PATIENCE: i32 = 2_000;
 
 struct Handle(*mut c_void);
 
@@ -67,22 +68,39 @@ impl Address {
     }
 }
 
-/// Fetches a file of at most `limit` bytes. `progress` hears how many arrived
-/// so far, and returns false to stop.
-pub fn get(
+/// Why nothing came back.
+pub enum Problem {
+    Unreachable(Error),
+    TooLarge,
+    Stopped,
+}
+
+pub struct Reply {
+    pub status: u32,
+    pub body: Vec<u8>,
+}
+
+/// Where the other side is, which decides about proxies and patience.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place {
+    Internet,
+    /// This PC or the home network.
+    Near,
+}
+
+/// Fetches at most `limit` bytes. `progress` hears how many arrived so far, and
+/// returns false to stop.
+pub fn fetch(
     url: &str,
+    place: Place,
     limit: usize,
     mut progress: impl FnMut(usize) -> bool,
-) -> std::result::Result<Vec<u8>, String> {
-    let offline = |error: Error| format!("GitHub could not be reached. {}", error.message());
-    let request = send(url).map_err(offline)?;
-    match status(&request).map_err(offline)? {
-        200 => {}
-        403 | 429 => return Err("GitHub is busy. Try again in an hour.".into()),
-        404 => return Err("There is no release to download.".into()),
-        other => return Err(format!("GitHub answered with error {other}.")),
-    }
-    let mut data = Vec::new();
+) -> std::result::Result<Reply, Problem> {
+    let request = send(url, place).map_err(Problem::Unreachable)?;
+    let mut reply = Reply {
+        status: status(&request).map_err(Problem::Unreachable)?,
+        body: Vec::new(),
+    };
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         let mut read = 0;
@@ -94,18 +112,24 @@ pub fn get(
                 &mut read,
             )
         }
-        .map_err(offline)?;
+        .map_err(Problem::Unreachable)?;
         if read == 0 {
-            return Ok(data);
+            return Ok(reply);
         }
-        data.extend_from_slice(&chunk[..read as usize]);
-        if data.len() > limit {
-            return Err("The download is larger than it should be.".into());
+        reply.body.extend_from_slice(&chunk[..read as usize]);
+        if reply.body.len() > limit {
+            return Err(Problem::TooLarge);
         }
-        if !progress(data.len()) {
-            return Err("The download was stopped.".into());
+        if !progress(reply.body.len()) {
+            return Err(Problem::Stopped);
         }
     }
+}
+
+/// What another program on this PC or on the home network answers.
+pub fn fetch_near(url: &str) -> Option<Vec<u8>> {
+    let reply = fetch(url, Place::Near, 8 << 20, |_| true).ok()?;
+    (reply.status == 200).then_some(reply.body)
 }
 
 /// Closed in this order.
@@ -115,15 +139,18 @@ struct Request {
     _session: Handle,
 }
 
-fn send(url: &str) -> Result<Request> {
+fn send(url: &str, place: Place) -> Result<Request> {
     let address = Address::parse(url)?;
     // Says which program asks, as GitHub wants, and nothing about the user.
     let agent = HSTRING::from(concat!("barometer/", env!("CARGO_PKG_VERSION")));
     let none = PCWSTR::null();
     unsafe {
-        let proxy = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
+        let (proxy, patience) = match place {
+            Place::Internet => (WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PATIENCE),
+            Place::Near => (WINHTTP_ACCESS_TYPE_NO_PROXY, NEAR_PATIENCE),
+        };
         let session = Handle::new(WinHttpOpen(&agent, proxy, none, none, 0))?;
-        WinHttpSetTimeouts(session.0, PATIENCE, PATIENCE, PATIENCE, PATIENCE)?;
+        WinHttpSetTimeouts(session.0, patience, patience, patience, patience)?;
         let connection = WinHttpConnect(session.0, &address.host, address.port, 0);
         let connection = Handle::new(connection)?;
         let secure = if address.secure {

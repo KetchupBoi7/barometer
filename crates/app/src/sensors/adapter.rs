@@ -1,16 +1,23 @@
-//! Chooses the graphics card, and reads its temperature from the driver.
+//! Finds the graphics cards and AI chips, and chooses one.
 
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 
+use windows::core::s;
 use windows::Wdk::Graphics::Direct3D::*;
-use windows::Win32::Foundation::{LUID, NTSTATUS, STATUS_NOT_IMPLEMENTED, STATUS_NOT_SUPPORTED};
+use windows::Win32::Foundation::{LUID, NTSTATUS};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 
 use barometer_core::settings::{GpuMemoryMode, Settings};
 
+use crate::library::Library;
+
+// Flags of an adapter's type.
+const SOFTWARE: u32 = 1 << 2;
 const HYBRID_INTEGRATED: u32 = 1 << 5;
+const INDIRECT_DISPLAY: u32 = 1 << 6;
+const COMPUTE_ONLY: u32 = 1 << 11;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Adapter {
@@ -19,9 +26,25 @@ pub struct Adapter {
     pub dedicated: u64,
     pub shared: u64,
     pub integrated: bool,
+    /// Computes but doesn't draw: an AI chip.
+    pub compute_only: bool,
+    /// Only a program, or a screen on the network.
+    pub made_up: bool,
 }
 
 impl Adapter {
+    /// The identity as one number.
+    pub fn id(&self) -> u64 {
+        (u64::from(self.luid.HighPart as u32) << 32) | u64::from(self.luid.LowPart)
+    }
+
+    /// A graphics card that someone could hold in their hands.
+    pub fn is_card(&self) -> bool {
+        // Windows' own stand-in for when there is no card has that name.
+        let stand_in = self.name.starts_with("Microsoft Basic");
+        !self.name.is_empty() && !self.compute_only && !self.made_up && !stand_in
+    }
+
     /// The part of a performance counter's name that identifies this card.
     pub fn counter_key(&self) -> String {
         format!(
@@ -38,7 +61,7 @@ impl Adapter {
         }
     }
 
-    fn looks_integrated(&self) -> bool {
+    pub fn looks_integrated(&self) -> bool {
         // Some drivers don't say so, but reserve a little memory from a much
         // larger shared pool.
         self.integrated
@@ -47,7 +70,7 @@ impl Adapter {
     }
 }
 
-fn query<T: Default>(handle: u32, kind: KMTQUERYADAPTERINFOTYPE) -> Result<T, NTSTATUS> {
+pub fn query<T: Default>(handle: u32, kind: KMTQUERYADAPTERINFOTYPE) -> Result<T, NTSTATUS> {
     let mut data = T::default();
     let mut info = D3DKMT_QUERYADAPTERINFO {
         hAdapter: handle,
@@ -63,7 +86,7 @@ fn query<T: Default>(handle: u32, kind: KMTQUERYADAPTERINFOTYPE) -> Result<T, NT
     }
 }
 
-fn close(handle: u32) {
+pub fn close(handle: u32) {
     if handle != 0 {
         unsafe {
             let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: handle });
@@ -80,26 +103,51 @@ fn text(value: &[u16]) -> String {
 pub fn names() -> Vec<String> {
     let mut names: Vec<String> = every_adapter()
         .into_iter()
+        .filter(Adapter::is_card)
         .map(|adapter| adapter.name)
-        // Windows' own stand-in for when there is no card.
-        .filter(|name| !name.is_empty() && !name.starts_with("Microsoft Basic"))
         .collect();
     names.sort();
     names.dedup();
     names
 }
 
-fn every_adapter() -> Vec<Adapter> {
-    let mut adapters = [D3DKMT_ADAPTERINFO::default(); 16];
+/// Opens every adapter. AI chips are only listed by newer versions of Windows.
+fn open_all(adapters: &mut [D3DKMT_ADAPTERINFO]) -> usize {
+    #[repr(C)]
+    struct List {
+        filter: u64,
+        count: u32,
+        adapters: *mut D3DKMT_ADAPTERINFO,
+    }
+    type Enumerate = unsafe extern "system" fn(*mut List) -> NTSTATUS;
+    const COMPUTE_ONLY_TOO: u64 = 1;
+    let newer: Option<Enumerate> = Library::system("gdi32.dll")
+        .and_then(|library| unsafe { library.function(s!("D3DKMTEnumAdapters3")) });
+    if let Some(enumerate) = newer {
+        let mut list = List {
+            filter: COMPUTE_ONLY_TOO,
+            count: adapters.len() as u32,
+            adapters: adapters.as_mut_ptr(),
+        };
+        if unsafe { enumerate(&mut list) }.0 == 0 {
+            return adapters.len().min(list.count as usize);
+        }
+    }
     let mut list = D3DKMT_ENUMADAPTERS2 {
         NumAdapters: adapters.len() as u32,
         pAdapters: adapters.as_mut_ptr(),
     };
     if unsafe { D3DKMTEnumAdapters2(&mut list) }.0 != 0 {
-        return Vec::new();
+        return 0;
     }
+    adapters.len().min(list.NumAdapters as usize)
+}
+
+pub fn every_adapter() -> Vec<Adapter> {
+    let mut adapters = [D3DKMT_ADAPTERINFO::default(); 16];
+    let count = open_all(&mut adapters);
     let mut found = Vec::new();
-    for info in &adapters[..adapters.len().min(list.NumAdapters as usize)] {
+    for info in &adapters[..count] {
         let registry =
             query::<D3DKMT_ADAPTERREGISTRYINFO>(info.hAdapter, KMTQAITYPE_ADAPTERREGISTRYINFO);
         let segments = query::<D3DKMT_SEGMENTSIZEINFO>(info.hAdapter, KMTQAITYPE_GETSEGMENTSIZE)
@@ -119,20 +167,24 @@ fn every_adapter() -> Vec<Adapter> {
             dedicated: segments.DedicatedVideoMemorySize,
             shared: segments.SharedSystemMemorySize,
             integrated: flags & HYBRID_INTEGRATED != 0,
+            compute_only: flags & COMPUTE_ONLY != 0,
+            made_up: flags & (SOFTWARE | INDIRECT_DISPLAY) != 0,
         });
     }
     found
 }
 
-fn from_driver(filter: &str) -> Option<Adapter> {
-    let mut best: Option<Adapter> = None;
-    for candidate in every_adapter() {
-        if !candidate.name.to_lowercase().contains(filter) {
+/// The best card whose name contains `filter`, in lower case.
+fn from_driver<'a>(all: &'a [Adapter], filter: &str) -> Option<&'a Adapter> {
+    let mut best: Option<&Adapter> = None;
+    for candidate in all {
+        let suits = candidate.name.to_lowercase().contains(filter);
+        if !suits || candidate.compute_only || candidate.made_up {
             continue;
         }
         // Most dedicated memory, then one with a name, then most shared.
         let rank = |a: &Adapter| (a.dedicated, !a.name.is_empty(), a.shared);
-        if best.as_ref().is_none_or(|b| rank(&candidate) > rank(b)) {
+        if best.is_none_or(|b| rank(candidate) > rank(b)) {
             best = Some(candidate);
         }
     }
@@ -155,7 +207,7 @@ fn from_dxgi(filter: &str) -> Option<Adapter> {
             luid: description.AdapterLuid,
             dedicated: description.DedicatedVideoMemory as u64,
             shared: description.SharedSystemMemory as u64,
-            integrated: false,
+            ..Adapter::default()
         };
         if !filter.is_empty() {
             if candidate.name.to_lowercase().contains(filter) {
@@ -174,6 +226,7 @@ fn from_dxgi(filter: &str) -> Option<Adapter> {
 /// Remembers the chosen card, and looks again once a minute.
 #[derive(Default)]
 pub struct Selection {
+    all: Vec<Adapter>,
     current: Option<Adapter>,
     next_check: Option<Instant>,
     last_luid: Option<LUID>,
@@ -186,7 +239,10 @@ impl Selection {
     pub fn get(&mut self, settings: &Settings, now: Instant) -> Option<&Adapter> {
         if self.next_check.is_none_or(|at| now >= at) {
             let filter = settings.gpu_adapter.to_lowercase();
-            self.current = from_driver(&filter).or_else(|| from_dxgi(&filter));
+            self.all = every_adapter();
+            self.current = from_driver(&self.all, &filter)
+                .cloned()
+                .or_else(|| from_dxgi(&filter));
             let delay = match &self.current {
                 Some(adapter) => {
                     if self.last_luid.is_some_and(|last| last != adapter.luid) {
@@ -202,6 +258,16 @@ impl Selection {
         self.current.as_ref()
     }
 
+    /// Everything that Windows listed last time.
+    pub fn all(&self) -> &[Adapter] {
+        &self.all
+    }
+
+    /// Another card than the chosen one, by a part of its name.
+    pub fn other(&self, name: &str) -> Option<&Adapter> {
+        from_driver(&self.all, &name.to_lowercase())
+    }
+
     /// The name used to match HWiNFO readings. Empty accepts any card, which is
     /// only safe if Windows never listed one.
     pub fn name(&mut self, settings: &Settings, now: Instant) -> Option<String> {
@@ -214,80 +280,6 @@ impl Selection {
     pub fn invalidate(&mut self) {
         self.current = None;
         self.next_check = None;
-    }
-}
-
-/// The driver's own temperature reading.
-#[derive(Default)]
-pub struct Thermometer {
-    handle: u32,
-    luid: LUID,
-    failures: u32,
-    next_attempt: Option<Instant>,
-}
-
-impl Thermometer {
-    pub fn read(&mut self, adapter: &Adapter, now: Instant) -> Option<f64> {
-        if self.luid != adapter.luid {
-            self.release();
-            self.luid = adapter.luid;
-            self.failures = 0;
-            self.next_attempt = None;
-        }
-        if self.next_attempt.is_some_and(|at| now < at) {
-            return None;
-        }
-        if self.handle == 0 {
-            let mut open = D3DKMT_OPENADAPTERFROMLUID {
-                AdapterLuid: adapter.luid,
-                hAdapter: 0,
-            };
-            let status = unsafe { D3DKMTOpenAdapterFromLuid(&mut open) };
-            if status.0 != 0 || open.hAdapter == 0 {
-                self.postpone(false, now);
-                return None;
-            }
-            self.handle = open.hAdapter;
-        }
-        match query::<D3DKMT_ADAPTER_PERFDATA>(self.handle, KMTQAITYPE_ADAPTERPERFDATA) {
-            // Tenths of a degree. Zero means the driver has no reading.
-            Ok(data) if (1..=2000).contains(&{ data.Temperature }) => {
-                self.failures = 0;
-                Some(f64::from(data.Temperature) / 10.0)
-            }
-            result => {
-                let unsupported = match result {
-                    Ok(_) => true,
-                    Err(status) => {
-                        status == STATUS_NOT_IMPLEMENTED || status == STATUS_NOT_SUPPORTED
-                    }
-                };
-                self.postpone(unsupported, now);
-                None
-            }
-        }
-    }
-
-    /// Tries again in a minute if unsupported, otherwise in 5, 10, 20... s.
-    fn postpone(&mut self, unsupported: bool, now: Instant) {
-        let seconds = if unsupported {
-            60
-        } else {
-            (5 << self.failures.min(4)).min(60)
-        };
-        self.failures += 1;
-        self.next_attempt = Some(now + Duration::from_secs(seconds));
-        self.release();
-    }
-
-    fn release(&mut self) {
-        close(std::mem::take(&mut self.handle));
-    }
-}
-
-impl Drop for Thermometer {
-    fn drop(&mut self) {
-        self.release();
     }
 }
 
