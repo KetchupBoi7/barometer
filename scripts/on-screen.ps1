@@ -2,7 +2,7 @@
 #
 # Made for GitHub's machines, whose desktops nobody uses. On your own PC it shows
 # a second widget and opens a few windows for about a minute. Your own settings stay
-# as they are, and so do the mouse and the keyboard without -Mouse.
+# as they are, and so does the rest of the PC without the switches below.
 #
 #   .\scripts\on-screen.ps1 -Program target\release\barometer.exe
 param(
@@ -11,6 +11,10 @@ param(
     [string]$Pictures = 'pictures',
     # Also uses the real mouse and keyboard. Hands off meanwhile.
     [switch]$Mouse,
+    # Also gives the screen this size, such as 1920x1080, until it is done.
+    [string]$Size,
+    # Also hides the taskbar for a moment and restarts Explorer, which closes folders.
+    [switch]$Explorer,
     # Also installs and removes it, which replaces an installed copy.
     [switch]$Install
 )
@@ -74,6 +78,41 @@ public static class Screen {
     // 2 and 4 are the left button down and up, 8 and 16 the right one, and 2048 the wheel.
     public static void Button(uint what, int data) { mouse_event(what, 0, 0, data, UIntPtr.Zero); }
     public static void Key(byte key) { keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero); }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Mode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
+        public ushort Version, Driver, Size, Extra;
+        public uint Fields;
+        public int X, Y;
+        public uint Orientation, Output;
+        public short Color, Duplex, Resolution, TrueType, Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form;
+        public ushort Pixels;
+        public uint Bits, Width, Height, Flags, Frequency, Icm, Intent, Media, Dither, Reserved1, Reserved2, PanningWidth, PanningHeight;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode mode, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsW")] static extern int ResetDisplay(IntPtr none, uint flags);
+    // Until the next start of Windows at most. Returns 0 if it worked.
+    public static int Resize(uint width, uint height) {
+        var mode = new Mode { Size = (ushort)Marshal.SizeOf(typeof(Mode)), Fields = 0x180000, Width = width, Height = height };
+        return ChangeDisplaySettingsW(ref mode, 0);
+    }
+    public static void ResetSize() { ResetDisplay(IntPtr.Zero, 0); }
+    // 0 is the width of the main screen and 1 its height, also after a change.
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int what);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Bar { public uint Size; public IntPtr Window; public uint Message, Edge; public Area Area; public IntPtr State; }
+    [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint message, ref Bar bar);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string name, string title);
+    // Whether the taskbar hides by itself. Returns how it was.
+    public static bool HideTaskbar(bool hide) {
+        var bar = new Bar { Size = (uint)Marshal.SizeOf(typeof(Bar)), Window = FindWindowW("Shell_TrayWnd", null), State = new IntPtr(hide ? 1 : 0) };
+        var before = SHAppBarMessage(4, ref bar).ToInt64() == 1;
+        SHAppBarMessage(10, ref bar);
+        return before;
+    }
     // All windows of a process, also those inside windows of others.
     public static List<Window> Of(uint wanted) {
         var all = new List<Window>();
@@ -142,13 +181,25 @@ $port = 8797
 Set-Content $config "language = `"english`"`nserver = true`nserverPort = $port`n" -Encoding ascii
 $mine = '--config', $config
 
+function Get-Screen { New-Object Drawing.Rectangle 0, 0, ([Screen]::GetSystemMetrics(0)), ([Screen]::GetSystemMetrics(1)) }
+function Get-Taskbar { [Screen]::Of(0) | Where-Object Class -eq 'Shell_TrayWnd' | Select-Object -First 1 }
 $version = (Ask '--version')
 Check 'it knows its version' ($version -match '^barometer \d+\.\d+\.\d+') $version.Trim()
-$taskbar = [Screen]::Of(0) | Where-Object Class -eq 'Shell_TrayWnd' | Select-Object -First 1
+$taskbar = Get-Taskbar
 Check 'there is a taskbar' ($null -ne $taskbar) "$taskbar"
+$screen = Get-Screen
+Save-Picture 'screen' $screen
 
 function Set-Setting([string]$setting) { [void](Ask ($mine + '--set', $setting)) }
 function Get-Menu { Get-Mine '#32768' }
+# What it shows, in the words for screen readers, without the numbers.
+function Get-Words { (Get-Mine 'BarometerWidget').Title -replace '[-\d.,/%]+', '#' }
+# The last place that it noted: the layout and its size.
+function Get-Noted { Get-Content $errors | Where-Object { $_ -match "^placed '' at .*: (\w+), (\d+) x (\d+)" } | Select-Object -Last 1 }
+function Test-Inside($widget, $bar) {
+    $widget -and $bar -and $widget.Area.Left -ge $bar.Area.Left -and $widget.Area.Right -le $bar.Area.Right -and
+        $widget.Area.Top -ge $bar.Area.Top -and $widget.Area.Bottom -le $bar.Area.Bottom
+}
 function Move-To([int]$x, [int]$y) { [Screen]::Point($x, $y); Start-Sleep -Milliseconds 120 }
 function Push([int]$down, [int]$up) { [Screen]::Button($down, 0); Start-Sleep -Milliseconds 60; [Screen]::Button($up, 0) }
 function Drag([int]$x, [int]$y, [int]$by, [int]$down = 0) {
@@ -159,7 +210,6 @@ function Drag([int]$x, [int]$y, [int]$by, [int]$down = 0) {
 }
 # What only a real pointer shows. Nothing here waits for long.
 function Use-Mouse {
-    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $middle = { Move-To ($screen.Width / 2) ($screen.Height / 3) }
     function Get-Place { $now = Get-Mine 'BarometerWidget'; $now.X = ($now.Area.Left + $now.Area.Right) / 2; $now.Y = ($now.Area.Top + $now.Area.Bottom) / 2; $now }
 
@@ -188,12 +238,24 @@ function Use-Mouse {
     Check 'and another click hides them' ($null -ne (Wait-For { if (-not (Get-Mine 'BarometerPanel')) { 'hidden' } } 4))
     & $middle
 
-    $first = (Get-Mine 'BarometerWidget').Title -replace '[-\d.,/%]+', '#'
+    $first = Get-Words
     Move-To $at.X $at.Y; [Screen]::Button(2048, -120)
-    $next = Wait-For { $title = (Get-Mine 'BarometerWidget').Title -replace '[-\d.,/%]+', '#'; if ($title -ne $first) { $title } } 4
+    $next = Wait-For { $words = Get-Words; if ($words -ne $first) { $words } } 4
     Check 'the wheel shows the next view' ($null -ne $next) "$next"
-    if ($taskbar) { Start-Sleep -Milliseconds 700; Save-Picture 'view' $taskbar.Area }
-    [Screen]::Button(2048, 120); Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 700
+    if ($taskbar) { Save-Picture 'view' $taskbar.Area }
+    $noted = Get-Noted
+    Check 'with more than one reading' ($noted -match 'Custom, (\d+) x' -and [int]$Matches[1] -ge 100) $noted
+    [Screen]::Button(2048, 120)
+    Check 'and turning it back shows the first one' ($null -ne (Wait-For { if ((Get-Words) -eq $first) { 'back' } } 4))
+
+    # Nothing is left of such a small view where the pointer is, but it still counts.
+    Set-Setting "views=[{name='Small',items=[{reading='cpuUse'}]}]"; Start-Sleep -Milliseconds 700
+    Move-To ($at.Area.Right - 12) $at.Y; [Screen]::Button(2048, -120)
+    Check 'a view can be much smaller' ($null -ne (Wait-For { if ((Get-Words) -eq 'Processor use #') { 'small' } } 4)) (Get-Noted)
+    if ($taskbar) { Start-Sleep -Milliseconds 400; Save-Picture 'view-small' $taskbar.Area }
+    [Screen]::Button(2048, 120)
+    Check 'and the pointer needs no new aim' ($null -ne (Wait-For { if ((Get-Words) -eq $first) { 'back' } } 4))
 
     Push 8 16
     $menu = Wait-For { Get-Menu } 4
@@ -204,10 +266,25 @@ function Use-Mouse {
     Check 'and Escape closes it' ($null -ne (Wait-For { if (-not (Get-Menu)) { 'closed' } } 4))
     & $middle
 
+    # While Windows 11 shows its own menu, it tells others that nothing else is there.
+    $tray = [Screen]::Of(0) | Where-Object { $_.Class -eq 'TrayNotifyWnd' -and $_.Visible } | Select-Object -First 1
+    if ($tray) {
+        $before = Get-Place
+        Move-To ($tray.Area.Left - 3) $before.Y; Push 8 16; Start-Sleep -Milliseconds 2600
+        $area = $taskbar.Area; $area.Top -= 200
+        Save-Picture 'menu-of-windows' $area
+        $now = Get-Mine 'BarometerWidget'
+        Check "Windows' own menu doesn't move it" ($now.Area.Left -eq $before.Area.Left -and $now.Width -eq $before.Width) "$before, then $now"
+        [Screen]::Key(0x1B); Start-Sleep -Milliseconds 300
+        & $middle
+    }
+
+    # Small enough to have some room on every taskbar.
+    Set-Setting 'width=80'; Start-Sleep -Milliseconds 700
     $before = Get-Place
-    Drag ($before.Area.Right - 2) $before.Y 40
+    Drag ($before.Area.Right - 2) $before.Y 30
     $after = Get-Mine 'BarometerWidget'
-    Check 'dragging its edge makes it wider' ([Math]::Abs($after.Width - $before.Width - 40) -le 3) "$($before.Width), then $($after.Width) pixels"
+    Check 'dragging its edge makes it wider' ([Math]::Abs($after.Width - $before.Width - 30) -le 3) "$($before.Width), then $($after.Width) pixels"
     & $middle
 
     [void](Ask ($mine + '--do', 'move'))
@@ -215,10 +292,10 @@ function Use-Mouse {
     Check 'it can be moved' ($null -ne $frame) "$frame"
     if ($frame) {
         if ($taskbar) { $area = $taskbar.Area; $area.Top -= 90; Save-Picture 'moving' $area }
-        Drag (($frame.Area.Left + $frame.Area.Right) / 2) $before.Y 70
+        Drag (($frame.Area.Left + $frame.Area.Right) / 2) $before.Y 40
         [Screen]::Key(0x0D); Start-Sleep -Milliseconds 900
         $moved = Get-Mine 'BarometerWidget'
-        Check 'and stays where it was dropped' ([Math]::Abs($moved.Area.Left - $after.Area.Left - 70) -le 12) "$($after.Area.Left), then $($moved.Area.Left)"
+        Check 'and stays where it was dropped' ([Math]::Abs($moved.Area.Left - $after.Area.Left - 40) -le 8) "$($after.Area.Left), then $($moved.Area.Left)"
     }
     & $middle
 
@@ -252,14 +329,12 @@ function Use-Mouse {
     if ($panel) { Save-Picture 'details-ukrainian' $panel.Area 6 }
     Push 2 4; & $middle
     Set-Setting 'language=english'
-
-    # Memory use is always above this, so it comes at once.
-    Add-Content $config "`n[[rules]]`non = true`nreading = `"ram`"`nwhen = `"above`"`nvalue = 5`nseconds = 0`nnotify = true" -Encoding ascii
-    Start-Sleep -Seconds 4
-    $area = New-Object Screen+Area
-    $area.Left = $screen.Width - 460; $area.Right = $screen.Width; $area.Top = $screen.Height - 400; $area.Bottom = $screen.Height
-    Save-Picture 'alert' $area
-    Check 'an alert tells somebody' ([bool](Select-String $errors -Pattern '^alert: ' -Quiet))
+}
+# What an editor does: others find a changed file.
+function Edit-File([string]$from, [string]$to) {
+    $text = Get-Content $config -Raw
+    if ($text -notmatch $from) { Write-Host "     '$from' isn't in the settings" }
+    Set-Content $config ($text -replace $from, $to) -Encoding ascii -NoNewline
 }
 
 $errors = Join-Path $folder 'errors.txt'
@@ -273,9 +348,7 @@ try {
     Check 'the widget is there' ($null -ne $widget) "$widget"
     if ($taskbar) {
         Check 'it is part of the taskbar' ($widget.Parent -eq 'Shell_TrayWnd') "parent '$($widget.Parent)'"
-        $inside = $widget.Area.Left -ge $taskbar.Area.Left -and $widget.Area.Right -le $taskbar.Area.Right -and
-            $widget.Area.Top -ge $taskbar.Area.Top -and $widget.Area.Bottom -le $taskbar.Area.Bottom
-        Check 'it lies inside the taskbar' $inside "$taskbar"
+        Check 'it lies inside the taskbar' (Test-Inside $widget $taskbar) "$taskbar"
     }
     # The first readings need two looks at the counters.
     Start-Sleep -Seconds 4
@@ -303,10 +376,29 @@ try {
     [void](Ask ($mine + '--do', 'toggle'))
     Check 'and shown again' ($null -ne (Wait-For { Get-Mine 'BarometerWidget' } 5))
 
+    if ($Size) {
+        $width, $height = $Size -split 'x'
+        Check "the screen can have $Size pixels" ([Screen]::Resize($width, $height) -eq 0)
+        $fits = Wait-For { $script:taskbar = Get-Taskbar; $now = Get-Mine 'BarometerWidget'; if ($taskbar.Width -eq $width -and (Test-Inside $now $taskbar)) { $now } } 15
+        Check 'it stays on the taskbar then' ($null -ne $fits) "$fits on $taskbar"
+        $screen = Get-Screen
+        Start-Sleep -Seconds 2
+        Save-Picture 'taskbar-resized' $taskbar.Area
+    }
+
     $before = (Get-Mine 'BarometerWidget').Width
-    [void](Ask ($mine + '--set', 'width=300'))
-    $narrow = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Width -lt $before) { $now } } 5
+    $less = [int]($before * 0.6)
+    Set-Setting "width=$less"
+    $narrow = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Width -le $less) { $now } } 5
     Check 'a change shows at once' ($null -ne $narrow) "$before, then $($narrow.Width) pixels"
+    Edit-File '(?m)^width = \d+' 'width = 60'
+    $edited = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Width -le 60) { $now } } 5
+    Check 'and so does an edit of the file' ($null -ne $edited) "$($edited.Width) pixels"
+    Edit-File '(?m)^width = \d+' 'width = "300'
+    $told = Wait-For { Get-Content $errors | Where-Object { $_ -match '^settings: line \d+: ' } | Select-Object -Last 1 } 5
+    Check 'a mistake there changes nothing' ($told -and (Get-Mine 'BarometerWidget').Width -eq $edited.Width) $told
+    Edit-File '(?m)^width = .*' 'width = 300'
+    Check 'until it is put right' ($null -ne (Wait-For { if ((Get-Mine 'BarometerWidget').Width -gt 60) { 'wider' } } 5))
 
     # The settings need OpenGL, which a machine without a graphics card may not have.
     $settings = Start-Process $Program -ArgumentList ($mine + '--settings', '--page', 'alerts') -PassThru
@@ -326,6 +418,35 @@ try {
 
     if ($Mouse) { Use-Mouse }
 
+    # Memory use is always above this, so it comes at once.
+    Add-Content $config "`n[[rules]]`non = true`nreading = `"ram`"`nwhen = `"above`"`nvalue = 5`nseconds = 0`nnotify = true" -Encoding ascii
+    $alert = Wait-For { Get-Content $errors | Where-Object { $_ -match '^alert: ' } | Select-Object -Last 1 } 8
+    Check 'an alert tells somebody' ($null -ne $alert) $alert
+    Start-Sleep -Seconds 1
+    $area = New-Object Screen+Area
+    $area.Left = $screen.Width - 460; $area.Right = $screen.Width; $area.Top = $screen.Height - 400; $area.Bottom = $screen.Height
+    Save-Picture 'alert' $area
+
+    if ($Explorer) {
+        $hid = [Screen]::HideTaskbar($true)
+        $away = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now.Area.Top -ge $screen.Height - 4) { $now } } 8
+        Check 'it hides with the taskbar' ($null -ne $away) "$away"
+        [void][Screen]::HideTaskbar($hid)
+        $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now.Area.Bottom -le $screen.Height) { $now } } 8
+        Check 'and comes back with it' ($null -ne $now) "$now"
+
+        $old = (Get-Mine 'BarometerWidget').Handle
+        Get-Process explorer | Stop-Process -Force
+        # Windows starts it again by itself, usually at once.
+        if (-not (Wait-For { Get-Process explorer -ErrorAction SilentlyContinue } 10)) { Start-Process explorer }
+        $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Handle -ne $old -and $now.Parent -eq 'Shell_TrayWnd') { $now } } 40
+        Check 'it returns after Explorer restarts' ($null -ne $now) "$now"
+        $taskbar = Get-Taskbar
+        Start-Sleep -Seconds 4
+        if ($taskbar) { Save-Picture 'taskbar-restarted' $taskbar.Area }
+        Check 'to its place' (Test-Inside (Get-Mine 'BarometerWidget') $taskbar) "$(Get-Mine 'BarometerWidget')"
+    }
+
     $report = Ask ($mine + '--report')
     Check 'the report says something' ($report -match 'Widget: ') ''
     Set-Content (Join-Path $Pictures 'report.txt') $report -Encoding UTF8
@@ -339,8 +460,9 @@ try {
     Check 'and leaves nothing on the taskbar' (-not ([Screen]::Of(0) | Where-Object Class -eq 'BarometerWidget'))
 } finally {
     if (-not $running.HasExited) { $running.Kill() }
+    if ($Size) { [Screen]::ResetSize() }
     Write-Host '--- what it said'
-    Get-Content $errors | Where-Object { $_ -notmatch '^sample in ms' } | Select-Object -First 80 | Write-Host
+    Get-Content $errors | Where-Object { $_ -notmatch '^sample in ms' } | Select-Object -First 400 | Write-Host
     Write-Host '---'
 }
 

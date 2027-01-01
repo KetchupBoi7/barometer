@@ -98,6 +98,7 @@ jobs:
         include:
           - { runner: windows-2022, name: barometer, file: barometer.exe, windows: Server 2022 with the taskbar of Windows 10 }
           - { runner: windows-2025, name: barometer, file: barometer.exe, windows: Server 2025 }
+          - { runner: windows-2025, name: barometer, file: barometer.exe, size: 1920x1080, windows: Server 2025 with a larger screen }
           - { runner: windows-11-arm, name: barometer-arm64, file: barometer-arm64.exe, windows: Windows 11 on ARM }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
@@ -109,11 +110,23 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: out
+      # New accounts there begin with questions that cover the whole desktop.
+      - name: Leave Windows' welcome
+        if: matrix.runner == 'windows-11-arm'
+        run: |
+          $welcome = { Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker -ErrorAction SilentlyContinue }
+          & $welcome | Format-Table Id, ProcessName, StartTime
+          New-Item HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE -Force | Set-ItemProperty -Name DisablePrivacyExperience -Value 1 -Type DWord
+          & $welcome | Stop-Process -Force
+          Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 12
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep -Seconds 8 }
+          & $welcome | Format-Table Id, ProcessName, StartTime
       - name: Use it
-        run: ./scripts/on-screen.ps1 -Program out/${{ matrix.file }} -Pictures pictures -Mouse -Install
+        run: ./scripts/on-screen.ps1 -Program out/${{ matrix.file }} -Pictures pictures -Size '${{ matrix.size }}' -Mouse -Explorer -Install
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: pictures-${{ matrix.runner }}
+          name: pictures-${{ matrix.runner }}${{ matrix.size }}
           path: pictures
           retention-days: 14
