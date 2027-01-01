@@ -106,6 +106,8 @@ const STATUS_FALLBACK: usize = 16;
 
 /// Marks a message from another barometer.
 const COMMAND: usize = 0xBA20;
+/// Whatever takes longer than this is worth knowing about.
+const SLOW: Duration = Duration::from_millis(250);
 
 /// Explorer gets this long to show a taskbar that can be used.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -126,6 +128,8 @@ thread_local! {
     static STATUS: Cell<usize> = const { Cell::new(STATUS_RUNNING) };
     static WATCHED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     static SCAN: RefCell<Option<Sender<Request>>> = const { RefCell::new(None) };
+    /// For what other programs want, however busy the widget is.
+    static ORDERS: RefCell<Option<Sender<Order>>> = const { RefCell::new(None) };
 }
 
 /// What a thread read from the disk.
@@ -275,11 +279,11 @@ pub fn notify_saved(config: &Path) {
     }
 }
 
-/// Lets a running widget do something. Returns false if there is none.
-pub fn command(config: &Path, action: &Action) -> bool {
-    let Some(control) = instance::find(config) else {
-        return false;
-    };
+/// Lets a running widget do something, or says why that can't be.
+pub fn command(config: &Path, action: &Action) -> std::result::Result<(), &'static str> {
+    /// Explorer can hold it up for a while, for example.
+    const PATIENCE: u32 = 10_000;
+    let control = instance::find(config).ok_or("barometer isn't running")?;
     let text = action.to_string();
     let data = COPYDATASTRUCT {
         dwData: COMMAND,
@@ -287,7 +291,7 @@ pub fn command(config: &Path, action: &Action) -> bool {
         lpData: text.as_ptr() as *mut _,
     };
     let mut answer = 0;
-    unsafe {
+    let delivered = unsafe {
         let mut process = 0;
         GetWindowThreadProcessId(control, Some(&mut process));
         // Otherwise the keys would stay with the window in use.
@@ -298,11 +302,25 @@ pub fn command(config: &Path, action: &Action) -> bool {
             WPARAM(0),
             LPARAM((&raw const data) as isize),
             SMTO_ABORTIFHUNG,
-            2000,
+            PATIENCE,
             Some(&mut answer),
-        );
+        )
+    };
+    match (delivered.0, answer) {
+        (0, _) => Err("barometer is running, but doesn't answer"),
+        (_, 1) => Ok(()),
+        _ => Err("barometer doesn't do that"),
     }
-    answer == 1
+}
+
+/// The same from a window, which must not wait for the answer.
+pub fn send_command(config: &Path, action: Action) {
+    let config = config.to_path_buf();
+    std::thread::spawn(move || {
+        if let Err(problem) = command(&config, &action) {
+            note!("{action}: {problem}");
+        }
+    });
 }
 
 /// Closes a running widget if it is one of these files. Returns whether it did,
@@ -382,6 +400,8 @@ pub fn run(path: PathBuf) -> Result<()> {
         note!("settings: {problem}");
     }
     lang::choose(voice::language(loaded.config.base.language));
+    let orders = mpsc::channel();
+    ORDERS.set(Some(orders.0.clone()));
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         for (name, procedure) in [
@@ -424,7 +444,6 @@ pub fn run(path: PathBuf) -> Result<()> {
         let _ = RegisterPowerSettingNotification(handle, &DISPLAY, DEVICE_NOTIFY_WINDOW_HANDLE);
 
         let notify = Notify(control.0 as isize);
-        let orders = mpsc::channel();
         let link = WidgetLink {
             notify,
             orders: orders.0.clone(),
@@ -495,7 +514,13 @@ pub fn run(path: PathBuf) -> Result<()> {
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
+            let start = Instant::now();
             DispatchMessageW(&message);
+            let took = start.elapsed();
+            if took > SLOW {
+                let (number, value) = (message.message, message.wParam.0);
+                note!("message {number} ({value}) took {} ms", took.as_millis());
+            }
         }
         drop(tray);
         drop(panel);
@@ -547,7 +572,13 @@ unsafe extern "system" fn control_proc(
             SCREEN
         }
         ASK_STATUS => return LRESULT(STATUS.get() as isize),
-        WM_COPYDATA => return LRESULT(isize::from(take_command(l))),
+        WM_COPYDATA => {
+            let taken = take_command(l);
+            if taken {
+                Notify(window.0 as isize).post(NEW_ORDER);
+            }
+            return LRESULT(isize::from(taken));
+        }
         WM_CLOSE => {
             PostQuitMessage(0);
             return LRESULT(0);
@@ -569,7 +600,8 @@ unsafe extern "system" fn control_proc(
     LRESULT(0)
 }
 
-/// Another barometer wants something done.
+/// Another barometer wants something done. Windows can deliver this in the
+/// middle of handling another message, so it waits until there is time for it.
 unsafe fn take_command(l: LPARAM) -> bool {
     let data = &*(l.0 as *const COPYDATASTRUCT);
     if data.dwData != COMMAND || data.cbData > 4096 || data.lpData.is_null() {
@@ -581,10 +613,9 @@ unsafe fn take_command(l: LPARAM) -> bool {
     let Some(action) = action.filter(|action| !matches!(action, Action::Run(_))) else {
         return false;
     };
-    with_widget(|widget| {
-        let _ = widget.orders.0.send(Order::Do(action));
-        Notify(widget.control.0 as isize).post(NEW_ORDER);
-        Ok(())
+    ORDERS.with_borrow(|orders| {
+        let orders = orders.as_ref();
+        orders.is_some_and(|orders| orders.send(Order::Do(action)).is_ok())
     })
 }
 
@@ -1578,5 +1609,27 @@ mod tests {
         ] {
             assert_eq!(short_number(text), short, "{text}");
         }
+    }
+
+    #[test]
+    fn keeps_commands_until_there_is_time() {
+        let send = |text: &str, kind| {
+            let data = COPYDATASTRUCT {
+                dwData: kind,
+                cbData: text.len() as u32,
+                lpData: text.as_ptr() as *mut _,
+            };
+            unsafe { take_command(LPARAM((&raw const data) as isize)) }
+        };
+        assert!(!send("move", COMMAND), "nobody is there yet");
+        let (sender, orders) = mpsc::channel();
+        ORDERS.set(Some(sender));
+        // The widget is in the middle of something else.
+        assert!(WIDGET.with_borrow_mut(|_| send("move", COMMAND)));
+        assert_eq!(orders.try_recv(), Ok(Order::Do(Action::Move)));
+        for (text, kind) in [("run:calc.exe", COMMAND), ("fly", COMMAND), ("move", 1)] {
+            assert!(!send(text, kind), "{text}");
+        }
+        assert!(orders.try_recv().is_err());
     }
 }

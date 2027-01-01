@@ -1,11 +1,13 @@
 //! What happened, for finding out why something doesn't work. It is kept in a
 //! file next to the settings and never leaves this PC by itself.
 
+use std::fmt::Arguments;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::Instant;
 
 use crate::clock;
 
@@ -26,7 +28,7 @@ pub fn is_verbose() -> bool {
 macro_rules! log {
     ($($part:tt)*) => {
         if $crate::journal::is_verbose() {
-            eprintln!($($part)*);
+            $crate::journal::tell(format_args!($($part)*));
         }
     };
 }
@@ -37,6 +39,12 @@ macro_rules! note {
     ($($part:tt)*) => {
         $crate::journal::write(&format!($($part)*))
     };
+}
+
+/// Prints a line, after the seconds since the first one.
+pub fn tell(text: Arguments) {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    eprintln!("{:.2} {text}", START.elapsed().as_secs_f64());
 }
 
 pub fn path(config: &Path) -> PathBuf {
@@ -69,7 +77,7 @@ pub fn keep(config: &Path, on: bool) {
 
 pub fn write(text: &str) {
     if is_verbose() {
-        eprintln!("{text}");
+        tell(format_args!("{text}"));
     }
     // Not even a crash while writing may cause another one.
     let mut file = FILE.lock().unwrap_or_else(PoisonError::into_inner);

@@ -162,7 +162,7 @@ impl Window {
                 row(ui, "Move the widget", details, CONTROL_WIDTH, |ui| {
                     let button = Button::new(tr("Move it now")).min_size(vec2(110.0, 32.0));
                     if ui.add_enabled(status.is_some(), button).clicked() {
-                        widget::command(&self.path, &Action::Move);
+                        widget::send_command(&self.path, Action::Move);
                     }
                 });
             } else {

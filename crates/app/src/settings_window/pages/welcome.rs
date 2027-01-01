@@ -42,7 +42,7 @@ impl Window {
                 let title = "Or anywhere else";
                 let details = "Drag it to where you want it, and press Enter.";
                 if button(ui, title, details, "Move it now") {
-                    widget::command(&self.path, &Action::Move);
+                    widget::send_command(&self.path, Action::Move);
                 }
             }
         });

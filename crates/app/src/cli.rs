@@ -175,8 +175,10 @@ pub fn run(options: &Options) -> Result<Option<String>, String> {
             done(&format::value(slot.reading, Some(&value), settings.units()))
         }
         Command::Do(Action::Run(_)) => Err("only a click may start programs".into()),
-        Command::Do(action) if widget::command(config, action) => Ok(None),
-        Command::Do(_) => Err("barometer isn't running".into()),
+        Command::Do(action) => {
+            widget::command(config, action)?;
+            Ok(None)
+        }
         Command::Set(key, value) => {
             let mut problem = Ok(());
             store::change(config, |config| problem = config.base.set(key, value))

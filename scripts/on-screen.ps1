@@ -178,12 +178,13 @@ function Save-Picture([string]$name, $area, [int]$around = 0) {
 }
 # Runs it as a command and returns what it says.
 function Ask([string[]]$words) {
-    $file = Join-Path $folder 'answer.txt'
+    $file = Join-Path $folder 'answer.txt'; $problem = Join-Path $folder 'problem.txt'
     $quoted = $words | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }
-    $process = Start-Process $Program -ArgumentList $quoted -PassThru -WindowStyle Hidden -RedirectStandardOutput $file
+    $process = Start-Process $Program -ArgumentList $quoted -PassThru -WindowStyle Hidden -RedirectStandardOutput $file -RedirectStandardError $problem
     $null = $process.Handle
     if (-not $process.WaitForExit(30000)) { $process.Kill(); return 'TOO SLOW' }
     $script:code = $process.ExitCode
+    if ($script:code) { Write-Host "     $words ended with $($script:code): $(Get-Content $problem -Encoding UTF8)" }
     (Get-Content $file -Raw -Encoding UTF8)
 }
 
@@ -221,9 +222,9 @@ function Get-Menu { Get-Mine '#32768' }
 # What it shows, in the words for screen readers, without the numbers.
 function Get-Words { (Get-Mine 'BarometerWidget').Title -replace '[-\d.,/%]+', '#' }
 # The last place that it noted: the layout and its size.
-function Get-Noted { Get-Content $errors | Where-Object { $_ -match "^placed '' at .*: (\w+), (\d+) x (\d+)" } | Select-Object -Last 1 }
+function Get-Noted { Get-Content $errors | Where-Object { $_ -match "^\S+ placed '' at .*: (\w+), (\d+) x (\d+)" } | Select-Object -Last 1 }
 # How often buttons on the taskbar came, went or moved.
-function Get-Changes { @(Get-Content $errors | Where-Object { $_ -like 'taskbar changed*' }).Count }
+function Get-Changes { @(Get-Content $errors | Where-Object { $_ -match '^\S+ taskbar changed' }).Count }
 function Test-Inside($widget, $bar) {
     $widget -and $bar -and $widget.Area.Left -ge $bar.Area.Left -and $widget.Area.Right -le $bar.Area.Right -and
         $widget.Area.Top -ge $bar.Area.Top -and $widget.Area.Bottom -le $bar.Area.Bottom
@@ -339,7 +340,7 @@ function Use-Mouse {
     Check 'and it stays that wide' ($later.Width -eq $after.Width) "$($later.Width) pixels"
 
     [void](Ask ($mine + '--do', 'move'))
-    $frame = Wait-For { [Screen]::Of($running.Id) | Where-Object { $_.Class -eq 'BarometerMover' -and $_.Visible -and [Math]::Abs($_.Width - $after.Width) -le 12 } | Select-Object -First 1 } 4
+    $frame = Wait-For { [Screen]::Of($running.Id) | Where-Object { $_.Class -eq 'BarometerMover' -and $_.Visible -and [Math]::Abs($_.Width - $after.Width) -le 12 } | Select-Object -First 1 } 8
     Check 'it can be moved' ($null -ne $frame) "$frame"
     if ($frame) {
         if ($taskbar) { $area = $taskbar.Area; $area.Top -= 90; Save-Picture 'moving' $area }
@@ -411,6 +412,7 @@ function Edit-File([string]$from, [string]$to) {
 $errors = Join-Path $folder 'errors.txt'
 $running = Start-Process $Program -ArgumentList ($mine + '--verbose') -PassThru -RedirectStandardError $errors
 $null = $running.Handle
+Write-Host "     started at $((Get-Date).ToUniversalTime().ToString('HH:mm:ss.ff'))"
 function Get-Mine([string]$class) {
     [Screen]::Of($running.Id) | Where-Object { $_.Class -eq $class -and $_.Visible -and $_.Width -gt 1 } | Select-Object -First 1
 }
@@ -466,7 +468,7 @@ try {
     $edited = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Width -le 60) { $now } } 5
     Check 'and so does an edit of the file' ($null -ne $edited) "$($edited.Width) pixels"
     Edit-File '(?m)^width = \d+' 'width = "300'
-    $told = Wait-For { Get-Content $errors | Where-Object { $_ -match '^settings: line \d+: ' } | Select-Object -Last 1 } 5
+    $told = Wait-For { Get-Content $errors | Where-Object { $_ -match '^\S+ settings: line \d+: ' } | Select-Object -Last 1 } 5
     Check 'a mistake there changes nothing' ($told -and (Get-Mine 'BarometerWidget').Width -eq $edited.Width) $told
     Edit-File '(?m)^width = .*' 'width = 300'
     Check 'until it is put right' ($null -ne (Wait-For { if ((Get-Mine 'BarometerWidget').Width -gt 60) { 'wider' } } 5))
@@ -491,7 +493,7 @@ try {
 
     # Memory use is always above this, so it comes at once.
     Add-Content $config "`n[[rules]]`non = true`nreading = `"ram`"`nwhen = `"above`"`nvalue = 5`nseconds = 0`nnotify = true" -Encoding ascii
-    $alert = Wait-For { Get-Content $errors | Where-Object { $_ -match '^alert: ' } | Select-Object -Last 1 } 8
+    $alert = Wait-For { Get-Content $errors | Where-Object { $_ -match '^\S+ alert: ' } | Select-Object -Last 1 } 8
     Check 'an alert tells somebody' ($null -ne $alert) $alert
     Start-Sleep -Seconds 1
     $area = New-Object Screen+Area
@@ -533,7 +535,7 @@ try {
     if (-not $running.HasExited) { $running.Kill() }
     if ($Size) { [Screen]::ResetSize() }
     Write-Host '--- what it said'
-    Get-Content $errors | Where-Object { $_ -notmatch '^sample in ms' } | Select-Object -First 400 | Write-Host
+    Get-Content $errors | Where-Object { $_ -notmatch '^\S+ sample in ms' } | Select-Object -First 400 | Write-Host
     Write-Host '---'
 }
 
