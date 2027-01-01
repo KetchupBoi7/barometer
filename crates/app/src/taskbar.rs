@@ -38,6 +38,27 @@ pub fn find() -> Option<HWND> {
     unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok()
 }
 
+/// Whether a window of this program can become part of a taskbar now.
+pub fn takes_windows(taskbar: isize) -> bool {
+    let trial = unsafe {
+        CreateWindowExW(
+            WS_EX_NOPARENTNOTIFY,
+            w!("Static"),
+            None,
+            WS_CHILD,
+            0,
+            0,
+            0,
+            0,
+            Some(HWND(taskbar as *mut _)),
+            None,
+            None,
+            None,
+        )
+    };
+    trial.is_ok_and(|window| unsafe { DestroyWindow(window) }.is_ok())
+}
+
 /// How wide the taskbar is in logical pixels, if it is at the side.
 pub fn side_width() -> Option<f64> {
     let window = find()?;
@@ -622,6 +643,31 @@ mod tests {
         assert_eq!(bar.start_button, Some(701.6));
         assert_eq!(bar.apps_end, Some(816.0));
         assert_eq!(bar.tray, Some(1458.4));
+    }
+
+    #[test]
+    fn only_an_existing_window_takes_others() {
+        let window = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("Static"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        let window = window.unwrap();
+        let taskbar = window.0 as isize;
+        assert!(takes_windows(taskbar));
+        unsafe { DestroyWindow(window) }.unwrap();
+        assert!(!takes_windows(taskbar));
     }
 
     #[test]

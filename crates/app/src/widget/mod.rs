@@ -91,6 +91,8 @@ const ANIMATE: usize = 4;
 const FIRST_VIEW: usize = 5;
 /// A taskbar should have been found by now.
 const FALLBACK: usize = 6;
+/// A taskbar that took no widget could take it now.
+const REFUSED: usize = 7;
 
 const MOVE_KEY: i32 = 1;
 const HIDE_KEY: i32 = 2;
@@ -107,6 +109,10 @@ const COMMAND: usize = 0xBA20;
 
 /// Explorer gets this long to show a taskbar that can be used.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Milliseconds until a taskbar that took no widget is asked again, and the
+/// same while the widget floats instead.
+const ASK_AGAIN: u32 = 500;
+const ASK_LATER: u32 = 2000;
 /// Milliseconds between two pictures.
 const FADING: u32 = 16;
 const MOVING: u32 = 66;
@@ -184,6 +190,7 @@ struct Widget {
     geometries: HashMap<isize, Geometry>,
     /// Floats, because no taskbar can be used.
     fallback: bool,
+    refusal: Option<Refusal>,
     views: Vec<View>,
     events: Option<Events>,
     mover: Option<Mover>,
@@ -201,6 +208,13 @@ struct Widget {
     engine: Engine,
     /// Milliseconds between two pictures, or 0 without a timer.
     pace: u32,
+}
+
+/// Taskbars that took no widget. Windows lets nothing new onto them while the
+/// Start menu is open, and never a program with fewer rights than Explorer.
+struct Refusal {
+    since: Instant,
+    bars: Vec<isize>,
 }
 
 /// Reports what moves inside Explorer's process.
@@ -450,6 +464,7 @@ pub fn run(path: PathBuf) -> Result<()> {
             bars: Vec::new(),
             geometries: HashMap::new(),
             fallback: false,
+            refusal: None,
             views: Vec::new(),
             events: None,
             mover: None,
@@ -630,8 +645,10 @@ impl Widget {
                 while let Ok(update) = self.updates.try_recv() {
                     match update {
                         Update::Bars(bars) => {
-                            self.geometries
-                                .retain(|window, _| bars.iter().any(|b| b.window == *window));
+                            let exists = |window| bars.iter().any(|bar| bar.window == window);
+                            self.geometries.retain(|window, _| exists(*window));
+                            self.refusal
+                                .take_if(|refusal| !refusal.bars.iter().any(|bar| exists(*bar)));
                             self.bars = bars;
                             self.screens = monitors::all();
                             self.follow_bars()?;
@@ -742,6 +759,7 @@ impl Widget {
                 self.stop_timer(FALLBACK);
                 self.check_fallback(true)
             }
+            REFUSED => self.ask_again(),
             _ => Ok(()),
         }
     }
@@ -1022,7 +1040,7 @@ impl Widget {
         // Something else could be there now.
         self.mouse.held = None;
         for view in &mut self.views {
-            if matches!(&view.ground, Ground::Bar(bar) if bar.window == window) {
+            if view.ground.bar() == Some(window) {
                 view.forget_place();
             }
         }
@@ -1084,7 +1102,9 @@ impl Widget {
             }
         }
         let mut old = std::mem::take(&mut self.views);
+        let mut refused = Vec::new();
         for (name, ground, settings) in wanted {
+            let bar = ground.bar();
             let known = old.iter().position(|view| {
                 view.name == name
                     && view.ground.is_same(&ground)
@@ -1108,7 +1128,12 @@ impl Widget {
                         view
                     }
                     Err(error) => {
-                        note!("no window for the widget: {error}");
+                        let refusal = self.refusal.as_ref();
+                        let known = bar.zip(refusal).is_some_and(|(b, r)| r.bars.contains(&b));
+                        if !known {
+                            note!("no window for the widget: {error}");
+                        }
+                        refused.extend(bar);
                         continue;
                     }
                 },
@@ -1118,14 +1143,53 @@ impl Widget {
         for view in old {
             view.destroy();
         }
+        if !self.fallback {
+            self.remember(refused);
+        }
         self.adjust_views();
         self.listen();
         Ok(())
     }
 
+    /// Keeps in mind which taskbars took no widget, to ask them again soon.
+    fn remember(&mut self, refused: Vec<isize>) {
+        let before = self.refusal.take();
+        if refused.is_empty() {
+            self.stop_timer(REFUSED);
+            return;
+        }
+        self.start_timer(REFUSED, ASK_AGAIN);
+        self.refusal = Some(Refusal {
+            since: before.map_or_else(Instant::now, |refusal| refusal.since),
+            bars: refused,
+        });
+    }
+
+    fn ask_again(&mut self) -> Result<()> {
+        if self.fallback {
+            // This could last for as long as Explorer runs.
+            self.start_timer(REFUSED, ASK_LATER);
+            return self.check_fallback(false);
+        }
+        self.arrange()?;
+        self.refresh()?;
+        let refusal = self.refusal.as_ref();
+        let late = refusal.is_some_and(|refusal| refusal.since.elapsed() >= PATIENCE);
+        self.check_fallback(late)
+    }
+
+    /// Whether widgets can be on a taskbar at the moment.
+    fn has_taskbar(&self) -> bool {
+        let refused = self.refusal.as_ref().is_some_and(|refusal| {
+            let attached = self.views.iter().any(|view| view.ground.bar().is_some());
+            !attached && !refusal.bars.iter().any(|bar| taskbar::takes_windows(*bar))
+        });
+        !self.geometries.is_empty() && !refused
+    }
+
     /// Floats if the taskbar can't be used, and goes back once it can.
     fn check_fallback(&mut self, late: bool) -> Result<()> {
-        let usable = !self.geometries.is_empty();
+        let usable = self.has_taskbar();
         let wanted = !usable && self.settings.float_fallback && (late || self.fallback);
         if usable {
             self.stop_timer(FALLBACK);
@@ -1144,11 +1208,8 @@ impl Widget {
         let mut windows: Vec<isize> = if self.mover.is_some() || self.fallback {
             self.bars.iter().map(|bar| bar.window).collect()
         } else {
-            let bars = self.views.iter().filter_map(|view| match &view.ground {
-                Ground::Bar(bar) => Some(bar.window),
-                Ground::Screen(_) => None,
-            });
-            bars.collect()
+            let grounds = self.views.iter().map(|view| &view.ground);
+            grounds.filter_map(Ground::bar).collect()
         };
         windows.sort_unstable();
         windows.dedup();

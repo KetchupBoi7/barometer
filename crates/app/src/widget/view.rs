@@ -40,6 +40,14 @@ impl Ground {
         matches!(self, Self::Screen(_))
     }
 
+    /// The window of the taskbar, if it is one.
+    pub fn bar(&self) -> Option<isize> {
+        match self {
+            Self::Bar(bar) => Some(bar.window),
+            Self::Screen(_) => None,
+        }
+    }
+
     /// Whether it is the same taskbar or screen, whatever its size is now.
     pub fn is_same(&self, other: &Self) -> bool {
         match (self, other) {

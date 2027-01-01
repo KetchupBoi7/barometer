@@ -85,8 +85,9 @@ more.
   by itself when there is room again.
 - **Hidden:** by its hotkey, by a profile, while you are away or while the screen is
   shared. **Hide the widget** in the menu brings it back.
-- **The taskbar can't be used:** some programs replace it, and an update of Windows
-  could change it. Then the widget floats above it, unless you turn that off.
+- **The taskbar can't be used:** some programs replace it, an update of Windows could
+  change it, and an Explorer that runs as administrator keeps other programs out. Then
+  the widget floats above it, unless you turn that off.
 - **No icon either:** start `barometer.exe` again. If that doesn't help, see
   [Reporting a problem](#reporting-a-problem). `barometer --verbose` in a terminal
   says what happens.

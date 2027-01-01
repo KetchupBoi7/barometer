@@ -122,7 +122,7 @@ jobs:
           Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 12
           if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep -Seconds 8 }
-          Write-Host $(if (& $welcome) { 'It came back.' } else { 'It is gone.' })
+          Write-Host "Still running: $((& $welcome).Name -join ', ')"
       - name: Use it
         run: ./scripts/on-screen.ps1 -Program out/${{ matrix.file }} -Pictures pictures -Size '${{ matrix.size }}' -Mouse -Explorer -Install
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

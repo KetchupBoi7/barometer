@@ -79,6 +79,13 @@ public static class Screen {
     public static void Button(uint what, int data) { mouse_event(what, 0, 0, data, UIntPtr.Zero); }
     public static void Key(byte key) { keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero); }
 
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetWindowBand(IntPtr window, out uint band);
+    // The process of the window in front.
+    public static uint Front() { uint process; GetWindowThreadProcessId(GetForegroundWindow(), out process); return process; }
+    // 1 is where ordinary windows are. Windows keeps programs off the others.
+    public static uint TaskbarLevel() { uint band; GetWindowBand(FindWindowW("Shell_TrayWnd", null), out band); return band; }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct Mode {
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
@@ -130,7 +137,10 @@ public static class Screen {
             }
             return true;
         };
-        EnumWindows((handle, unused) => { one(handle, unused); EnumChildWindows(handle, one, IntPtr.Zero); return true; }, IntPtr.Zero);
+        Each whole = (handle, unused) => { one(handle, unused); EnumChildWindows(handle, one, IntPtr.Zero); return true; };
+        EnumWindows(whole, IntPtr.Zero);
+        // Windows leaves the taskbar out while the Start menu is open.
+        if (TaskbarLevel() > 1) whole(FindWindowW("Shell_TrayWnd", null), IntPtr.Zero);
         return all;
     }
 }
@@ -183,8 +193,14 @@ $mine = '--config', $config
 
 function Get-Screen { New-Object Drawing.Rectangle 0, 0, ([Screen]::GetSystemMetrics(0)), ([Screen]::GetSystemMetrics(1)) }
 function Get-Taskbar { [Screen]::Of(0) | Where-Object Class -eq 'Shell_TrayWnd' | Select-Object -First 1 }
+function Get-Front { (Get-Process -Id ([Screen]::Front()) -ErrorAction SilentlyContinue).ProcessName }
+function Test-StartMenu { (Get-Front) -in 'StartMenuExperienceHost', 'SearchHost', 'SearchApp', 'ShellExperienceHost' }
+# Windows opens it by itself when somebody signs in for the first time.
+function Close-StartMenu { if ($Mouse -and (Test-StartMenu)) { [Screen]::Key(0x1B); Start-Sleep -Milliseconds 700 } }
 $version = (Ask '--version')
 Check 'it knows its version' ($version -match '^barometer \d+\.\d+\.\d+') $version.Trim()
+Write-Host "     in front: $(Get-Front), with the taskbar on level $([Screen]::TaskbarLevel())"
+Close-StartMenu
 $taskbar = Get-Taskbar
 Check 'there is a taskbar' ($null -ne $taskbar) "$taskbar"
 $screen = Get-Screen
@@ -332,6 +348,22 @@ function Use-Mouse {
     Push 2 4; & $middle
     Set-Setting 'language=english'
 }
+# Windows lets no new window onto the taskbar while the Start menu is open.
+function Use-StartMenu {
+    $old = (Get-Mine 'BarometerWidget').Handle
+    [Screen]::Key(0x5B)
+    if (-not (Wait-For { Test-StartMenu } 6)) { Write-Host "     the Start menu doesn't open here"; return }
+    Start-Sleep -Milliseconds 500
+    $level = [Screen]::TaskbarLevel()
+    Set-Setting 'mouse=false' # This needs another window.
+    $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Handle -ne $old) { $now } } 16
+    Save-Picture 'start-menu' $screen
+    Check 'the Start menu costs no widget' ($null -ne $now) "$now, with the taskbar on level $level"
+    [Screen]::Key(0x1B)
+    $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now.Parent -eq 'Shell_TrayWnd' -and -not (Test-StartMenu)) { $now } } 8
+    Check 'and the taskbar has it afterwards' (Test-Inside $now $taskbar) "$now"
+    Set-Setting 'mouse=true'
+}
 # What an editor does: others find a changed file.
 function Edit-File([string]$from, [string]$to) {
     $text = Get-Content $config -Raw
@@ -418,7 +450,7 @@ try {
     }
     if (-not $settings.HasExited) { $settings.Kill() }
 
-    if ($Mouse) { Use-Mouse }
+    if ($Mouse) { Use-Mouse; Use-StartMenu }
 
     # Memory use is always above this, so it comes at once.
     Add-Content $config "`n[[rules]]`non = true`nreading = `"ram`"`nwhen = `"above`"`nvalue = 5`nseconds = 0`nnotify = true" -Encoding ascii
@@ -441,7 +473,7 @@ try {
         Get-Process explorer | Stop-Process -Force
         # Windows starts it again by itself, usually at once.
         if (-not (Wait-For { Get-Process explorer -ErrorAction SilentlyContinue } 10)) { Start-Process explorer }
-        $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Handle -ne $old -and $now.Parent -eq 'Shell_TrayWnd') { $now } } 40
+        $now = Wait-For { Close-StartMenu; $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Handle -ne $old -and $now.Parent -eq 'Shell_TrayWnd') { $now } } 40
         Check 'it returns after Explorer restarts' ($null -ne $now) "$now"
         $taskbar = Get-Taskbar
         Start-Sleep -Seconds 4
