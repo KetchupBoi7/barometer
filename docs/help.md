@@ -287,6 +287,9 @@ folder. **Portable copy** on the **App** page makes one.
 |---|---|---|---|---|
 | 11 Home 26H2, 64-bit | Intel Core i9-14900HX | NVIDIA GeForce RTX 5070 Laptop, Intel UHD | Three, 100% and 125%, one upright | 0.3.0 |
 
+Every version is also tried on GitHub's machines: Windows 11 on ARM, Server 2025, and
+Server 2022 with the taskbar of Windows 10. None of them has a graphics card.
+
 Is yours missing? [Tell how it went](https://github.com/KetchupBoi7/barometer/issues/new?template=tested.yml),
 also if everything works.
 

@@ -110,7 +110,8 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: out
-      # New accounts there begin with questions that cover the whole desktop.
+      # New accounts there begin with questions that cover the whole desktop, and with
+      # programs that would come up in the middle of the test.
       - name: Leave Windows' welcome
         if: matrix.runner == 'windows-11-arm'
         run: |
@@ -118,14 +119,15 @@ jobs:
           $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
           New-Item $policy -Force | Out-Null
           New-ItemProperty $policy -Name DisablePrivacyExperience -Value 1 -PropertyType DWord -Force | Out-Null
-          # Explorer has waited with these, and would start them in the middle of the test.
-          Get-CimInstance Win32_StartupCommand | ForEach-Object { Write-Host "Not started: $($_.Name): $($_.Command)" }
           foreach ($where in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE') {
             Remove-Item "$where\Microsoft\Windows\CurrentVersion\Run*" -Recurse -Force -ErrorAction SilentlyContinue
           }
-          foreach ($where in 'CommonStartup', 'Startup') {
-            Get-ChildItem ([Environment]::GetFolderPath($where)) -File -ErrorAction SilentlyContinue | Remove-Item -Force
-          }
+          # This keeps asking whether to install Linux. Windows now starts something else
+          # in its place, which ends at once.
+          $linux = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item $linux -Force | Out-Null
+          New-ItemProperty $linux -Name Debugger -Value systray.exe -Force | Out-Null
+          Get-Process wsl -ErrorAction SilentlyContinue | Stop-Process -Force
           & $welcome | Stop-Process -Force
           Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 12

@@ -52,6 +52,7 @@ public static class Screen {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Area area);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint kind);
@@ -120,35 +121,31 @@ public static class Screen {
         SHAppBarMessage(10, ref bar);
         return before;
     }
+    // A window as it is now, or nothing if it is gone.
+    public static Window About(IntPtr handle) {
+        if (!IsWindow(handle)) return null;
+        var title = new StringBuilder(512);
+        GetWindowTextW(handle, title, 512);
+        var window = new Window { Handle = handle, Class = Class(handle), Title = title.ToString(), Visible = IsWindowVisible(handle) };
+        GetWindowRect(handle, out window.Area);
+        var parent = GetAncestor(handle, 1);
+        window.Parent = parent == IntPtr.Zero || parent == GetDesktopWindow() ? "" : Class(parent);
+        return window;
+    }
     // All windows of a process, also those inside windows of others.
     public static List<Window> Of(uint wanted) {
         var all = new List<Window>();
         Each one = (handle, unused) => {
             uint process;
             GetWindowThreadProcessId(handle, out process);
-            if (wanted == 0 || process == wanted) {
-                var title = new StringBuilder(512);
-                GetWindowTextW(handle, title, 512);
-                var window = new Window { Handle = handle, Class = Class(handle), Title = title.ToString(), Visible = IsWindowVisible(handle) };
-                GetWindowRect(handle, out window.Area);
-                var parent = GetAncestor(handle, 1);
-                window.Parent = parent == IntPtr.Zero || parent == GetDesktopWindow() ? "" : Class(parent);
-                all.Add(window);
-            }
+            var window = wanted == 0 || process == wanted ? About(handle) : null;
+            if (window != null) all.Add(window);
             return true;
         };
         EnumWindows((handle, unused) => { one(handle, unused); EnumChildWindows(handle, one, IntPtr.Zero); return true; }, IntPtr.Zero);
-        // Both leave the taskbar and what is on it out while the Start menu is open.
-        if (TaskbarLevel() > 1) {
-            var taskbar = FindWindowW("Shell_TrayWnd", null);
-            one(taskbar, IntPtr.Zero);
-            Inside(taskbar, one);
-        }
+        // While the Start menu is open, Windows lists neither the taskbar nor what is on it.
+        if (TaskbarLevel() > 1) one(FindWindowW("Shell_TrayWnd", null), IntPtr.Zero);
         return all;
-    }
-    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
-    static void Inside(IntPtr window, Each each) {
-        for (var child = GetWindow(window, 5); child != IntPtr.Zero; child = GetWindow(child, 2)) { each(child, IntPtr.Zero); Inside(child, each); }
     }
 }
 '@
@@ -202,8 +199,14 @@ function Get-Screen { New-Object Drawing.Rectangle 0, 0, ([Screen]::GetSystemMet
 function Get-Taskbar { [Screen]::Of(0) | Where-Object Class -eq 'Shell_TrayWnd' | Select-Object -First 1 }
 function Get-Front { (Get-Process -Id ([Screen]::Front()) -ErrorAction SilentlyContinue).ProcessName }
 function Test-StartMenu { (Get-Front) -in 'StartMenuExperienceHost', 'SearchHost', 'SearchApp', 'ShellExperienceHost' }
-# Windows opens it by itself when somebody signs in for the first time.
-function Close-StartMenu { if ($Mouse -and (Test-StartMenu)) { [Screen]::Key(0x1B); Start-Sleep -Milliseconds 700 } }
+# Windows opens it by itself when somebody signs in for the first time. In some
+# versions the first Escape only leaves its search.
+function Close-StartMenu {
+    foreach ($try in 1..4) {
+        if (-not $Mouse -or -not (Test-StartMenu)) { return }
+        [Screen]::Key(0x1B); Start-Sleep -Milliseconds 700
+    }
+}
 $version = (Ask '--version')
 Check 'it knows its version' ($version -match '^barometer \d+\.\d+\.\d+') $version.Trim()
 Write-Host "     in front: $(Get-Front), with the taskbar on level $([Screen]::TaskbarLevel())"
@@ -219,16 +222,19 @@ function Get-Menu { Get-Mine '#32768' }
 function Get-Words { (Get-Mine 'BarometerWidget').Title -replace '[-\d.,/%]+', '#' }
 # The last place that it noted: the layout and its size.
 function Get-Noted { Get-Content $errors | Where-Object { $_ -match "^placed '' at .*: (\w+), (\d+) x (\d+)" } | Select-Object -Last 1 }
+# How often buttons on the taskbar came, went or moved.
+function Get-Changes { @(Get-Content $errors | Where-Object { $_ -like 'taskbar changed*' }).Count }
 function Test-Inside($widget, $bar) {
     $widget -and $bar -and $widget.Area.Left -ge $bar.Area.Left -and $widget.Area.Right -le $bar.Area.Right -and
         $widget.Area.Top -ge $bar.Area.Top -and $widget.Area.Bottom -le $bar.Area.Bottom
 }
 function Move-To([int]$x, [int]$y) { [Screen]::Point($x, $y); Start-Sleep -Milliseconds 120 }
 function Push([int]$down, [int]$up) { [Screen]::Button($down, 0); Start-Sleep -Milliseconds 60; [Screen]::Button($up, 0) }
-function Drag([int]$x, [int]$y, [int]$by, [int]$down = 0) {
+function Drag([int]$x, [int]$y, [int]$by, [int]$down = 0, [int]$pause = 0) {
     Move-To $x $y
     [Screen]::Button(2, 0); Start-Sleep -Milliseconds 120
     foreach ($step in 1..4) { Move-To ($x + $by * $step / 4) ($y + $down * $step / 4) }
+    Start-Sleep -Milliseconds $pause
     [Screen]::Button(4, 0); Start-Sleep -Milliseconds 600
 }
 # What only a real pointer shows. Nothing here waits for long.
@@ -280,11 +286,21 @@ function Use-Mouse {
 
     # Nothing is left of such a small view where the pointer is, but it still counts.
     Set-Setting "views=[{name='Small',items=[{reading='cpuUse'}]}]"; Start-Sleep -Milliseconds 700
-    Move-To ($at.Area.Right - 12) $at.Y; [Screen]::Button(2048, -120)
-    Check 'a view can be much smaller' ($null -ne (Wait-For { if ((Get-Words) -eq 'Processor use #') { 'small' } } 4)) (Get-Noted)
-    if ($taskbar) { Start-Sleep -Milliseconds 400; Save-Picture 'view-small' $taskbar.Area }
-    [Screen]::Button(2048, 120)
-    Check 'and the pointer needs no new aim' ($null -ne (Wait-For { if ((Get-Words) -eq $first) { 'back' } } 4))
+    foreach ($try in 1, 2) {
+        $changes = Get-Changes
+        Move-To ($at.Area.Right - 12) $at.Y; [Screen]::Button(2048, -120)
+        $small = Wait-For { if ((Get-Words) -eq 'Processor use #') { Get-Noted } } 4
+        if ($taskbar) { Start-Sleep -Milliseconds 400; Save-Picture 'view-small' $taskbar.Area }
+        [Screen]::Button(2048, 120)
+        $back = Wait-For { if ((Get-Words) -eq $first) { 'back' } } 4
+        if ($back -or (Get-Changes) -eq $changes) { break }
+        # Another program's button came or went, so the widget gave up the rest of its place.
+        $now = Get-Place
+        Move-To $now.X $now.Y; [Screen]::Button(2048, 120)
+        [void](Wait-For { if ((Get-Words) -eq $first) { 'back' } } 4)
+    }
+    Check 'a view can be much smaller' ($null -ne $small) "$small"
+    Check 'and the pointer needs no new aim' ($null -ne $back)
 
     Push 8 16
     $menu = Wait-For { Get-Menu } 4
@@ -313,10 +329,14 @@ function Use-Mouse {
     Set-Setting 'width=80'
     [void](Wait-For { (Get-Mine 'BarometerWidget').Width -le 80 } 5)
     $before = Get-Place
-    Drag ($before.Area.Right - 2) $before.Y 30
+    # Most people pause before they let go, and new readings arrive meanwhile.
+    Drag ($before.Area.Right - 2) $before.Y 30 -pause 1500
     $after = Get-Mine 'BarometerWidget'
     Check 'dragging its edge makes it wider' ([Math]::Abs($after.Width - $before.Width - 30) -le 3) "$($before.Width), then $($after.Width) pixels"
     & $middle
+    Start-Sleep -Milliseconds 1200
+    $later = Get-Mine 'BarometerWidget'
+    Check 'and it stays that wide' ($later.Width -eq $after.Width) "$($later.Width) pixels"
 
     [void](Ask ($mine + '--do', 'move'))
     $frame = Wait-For { [Screen]::Of($running.Id) | Where-Object { $_.Class -eq 'BarometerMover' -and $_.Visible -and [Math]::Abs($_.Width - $after.Width) -le 12 } | Select-Object -First 1 } 4
@@ -369,14 +389,14 @@ function Use-StartMenu {
     if (-not (Wait-For { Test-StartMenu } 6)) { Write-Host "     the Start menu doesn't open here"; return }
     Start-Sleep -Milliseconds 900 # Until it has appeared.
     Save-Picture 'start-menu' $screen
-    $now = Get-Mine 'BarometerWidget'
-    Check 'the widget stays when the Start menu opens' ($now -and $now.Handle -eq $old.Handle) "$now, with the taskbar on level $([Screen]::TaskbarLevel())"
+    $now = [Screen]::About($old.Handle)
+    Check 'the widget stays when the Start menu opens' ($now.Visible -and $now.Parent -eq $old.Parent) "$now, with the taskbar on level $([Screen]::TaskbarLevel())"
     Set-Setting 'mouse=false' # This needs another window.
     $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Handle -ne $old.Handle) { $now } } 16
     Start-Sleep -Milliseconds 400
     Save-Picture 'start-menu-new' $screen
     Check 'and so does one that needs a new window then' ($null -ne $now) "$now"
-    [Screen]::Key(0x1B)
+    Close-StartMenu
     $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now.Parent -eq 'Shell_TrayWnd' -and -not (Test-StartMenu)) { $now } } 8
     Check 'which the taskbar takes as soon as it closes' (Test-Inside $now $taskbar) "$now"
     Set-Setting 'mouse=true'
