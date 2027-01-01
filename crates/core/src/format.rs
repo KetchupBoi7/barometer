@@ -106,7 +106,15 @@ pub fn value(reading: Reading, value: Option<&Value>, units: Units) -> String {
         _ => {}
     }
     let (Some(value), Some(number)) = (value, number) else {
-        return "--".into();
+        // The unit tells several readings of one thing apart.
+        let text = match kind {
+            Kind::Frequency => "-- GHz",
+            Kind::Power => "-- W",
+            Kind::Fan => "-- rpm",
+            Kind::Delay => "-- ms",
+            _ => "--",
+        };
+        return text.into();
     };
     match kind {
         // Always gigahertz, so that the width stays the same.
@@ -313,7 +321,12 @@ mod tests {
         assert_eq!(text(Reading::Uptime, 190_000.0), "2d 4h");
         assert_eq!(text(Reading::Vpn, 1.0), "on");
         assert_eq!(text(Reading::RestartNeeded, 0.0), "no");
-        assert_eq!(value(Reading::CpuSpeed, None, units), "--");
+        let missing = |reading| value(reading, None, units);
+        assert_eq!(missing(Reading::CpuSpeed), "-- GHz");
+        assert_eq!(missing(Reading::GpuPower), "-- W");
+        assert_eq!(missing(Reading::Fan), "-- rpm");
+        assert_eq!(missing(Reading::Ping), "-- ms");
+        assert_eq!(missing(Reading::NetDown), "--");
         let volts = Value {
             unit: "V".into(),
             ..Value::number(1.2)
