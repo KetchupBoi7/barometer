@@ -257,10 +257,9 @@ mod tests {
     #[test]
     fn describes_this_pc() {
         let text = text(Path::new("there-is-no-such-file.toml"));
-        assert!(
-            text.contains("Windows 1") && text.contains("Processor: "),
-            "{text}"
-        );
+        for word in ["Windows ", ", build ", "Processor: ", "Graphics: "] {
+            assert!(text.contains(word), "{text}");
+        }
         assert!(text.contains("Widget: not running"));
         let user = std::env::var("USERNAME").unwrap_or_default();
         assert!(user.len() < 3 || !text.to_lowercase().contains(&user.to_lowercase()));
