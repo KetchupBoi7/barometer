@@ -190,7 +190,7 @@ readings! {
     GpuDecode "gpuDecode" Graphics Percent "DEC" "\u{E8B2}" "Video decoding" Card;
     Vram "vram" Graphics Memory "VRAM" "\u{E964}" "Graphics memory" Card;
     NpuUse "npuUse" Graphics Percent "NPU" "\u{EA80}" "AI chip (NPU) use" None;
-    CardLost "cardLost" Graphics Flag "GPU" "\u{E7BA}" "A graphics card went missing" None;
+    CardLost "cardLost" Graphics Flag "GPU" "\u{E7BA}" "Graphics card missing" None;
     Ram "ram" Memory Memory "RAM" "\u{E964}" "Memory use" None;
     RamFree "ramFree" Memory Size "FREE" "\u{E964}" "Free memory" None;
     PageFile "pageFile" Memory Percent "PAGE" "\u{E7C3}" "Page file use" None;

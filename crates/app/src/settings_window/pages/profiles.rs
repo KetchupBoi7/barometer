@@ -115,9 +115,9 @@ fn free_name(profiles: &[Profile], wanted: &str) -> String {
 /// How many settings are different there.
 fn differences(count: usize) -> String {
     match count {
-        0 => tr("Same settings as everything").into(),
-        1 => tr("1 setting differs").into(),
-        _ => fill(tr("{} settings differ"), &[&count.to_string()]),
+        0 => tr("Uses the settings for everything.").into(),
+        1 => tr("1 setting differs.").into(),
+        _ => fill(tr("{} settings differ."), &[&count.to_string()]),
     }
 }
 
@@ -231,7 +231,7 @@ impl Window {
                 let was_open = open;
                 let when = TRIGGERS.iter().find(|(when, _)| *when == profile.when);
                 let when = when.map_or("", |(_, name)| tr(name));
-                let details = format!("{when}. {}.", differences(profile.changes.len()));
+                let details = format!("{when}. {}", differences(profile.changes.len()));
                 ui.push_id(("profile", index), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let name = profile.name.clone();

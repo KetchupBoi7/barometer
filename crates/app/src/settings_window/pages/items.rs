@@ -264,10 +264,7 @@ impl Window {
         self.pages.wanted.extend(ready.map(Slot::from));
         let latest = self.preview.latest();
         let mut chosen = None;
-        let modal = Modal::new(Id::unique("add an item")).show(ui.ctx(), |ui| {
-            ui.set_width(520.0);
-            ui.label(RichText::new(tr("Add an item")).font(look::semibold(20.0)));
-            ui.add_space(8.0);
+        let modal = dialog(ui.ctx(), "Add an item", 520.0, |ui, room| {
             let width = ui.available_width();
             let search = text_box(ui, &mut words, tr("Find a reading"), width);
             // It opens ready to type in.
@@ -278,7 +275,7 @@ impl Window {
             ui.add_space(8.0);
             let wanted = words.to_lowercase();
             ScrollArea::vertical()
-                .max_height(400.0)
+                .max_height((room - 100.0).min(400.0))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;

@@ -162,6 +162,12 @@ impl Window {
         let ready = Reading::ALL.iter().copied().filter(|r| is_ready(*r));
         self.pages.wanted.extend(ready.clone().map(Slot::from));
         let latest = self.preview.latest();
+        let asked = |reading: Reading| {
+            let slot = reading.into();
+            latest.is_some_and(|all| all.value(&slot).is_ok() || all.more.contains_key(&slot))
+        };
+        // They take a moment after the page opens.
+        let all_asked = ready.clone().all(asked);
         let (mut working, mut missing) = (Vec::new(), Vec::new());
         for reading in ready {
             match describe(latest, &reading.into(), units) {
@@ -172,10 +178,16 @@ impl Window {
         let mut add = None;
         heading(ui, "All readings");
         card(ui, |ui| {
-            let count = working.len().to_string();
-            let details = fill(
+            let count = |text: &str, readings: usize| {
+                if all_asked {
+                    fill(text, &[&readings.to_string()])
+                } else {
+                    tr("Reading them now.").into()
+                }
+            };
+            let details = count(
                 tr("{} of them. Click one to add it to your own layout."),
-                &[&count],
+                working.len(),
             );
             folded(ui, "What works on this PC", details, |ui| {
                 for (reading, text) in &working {
@@ -188,8 +200,7 @@ impl Window {
                     }
                 }
             });
-            let count = missing.len().to_string();
-            let details = fill(tr("{} of them, and why they are missing."), &[&count]);
+            let details = count(tr("{} of them, and why they are missing."), missing.len());
             folded(ui, "What doesn't", details, |ui| {
                 for (reading, why) in &missing {
                     let name = tr(reading.about().title).to_owned();
@@ -259,32 +270,29 @@ pub fn explain(missing: &Missing) -> String {
     }
 }
 
-/// Where the temperatures on display come from, or why there are none.
-pub fn status(latest: Option<&Snapshot>, units: Units) -> String {
+/// A temperature and where it comes from, or why there is none.
+fn temperature(latest: Option<&Snapshot>, reading: Reading, units: Units) -> String {
     let Some(latest) = latest else {
         return tr("Reading it now.").into();
     };
-    let line = |reading: Reading, provider: TemperatureProvider| {
-        let name = tr(reading.about().title);
-        match describe(Some(latest), &reading.into(), units) {
-            Ok(value) => {
-                let from = match provider {
-                    TemperatureProvider::HwInfoSharedMemory
-                    | TemperatureProvider::HwInfoGadgetRegistry => HWINFO,
-                    TemperatureProvider::WindowsD3dkmt
-                    | TemperatureProvider::WindowsThermalZones => "Windows",
-                    other => other.name(),
-                };
-                fill(tr("{}: {} from {}"), &[name, &value, from])
-            }
-            Err(missing) => format!("{name}: {}", explain(&missing)),
-        }
+    let provider = match reading {
+        Reading::CpuTemp => latest.cpu_temp_provider,
+        _ => latest.gpu_temp_provider,
     };
-    format!(
-        "{}\n{}",
-        line(Reading::CpuTemp, latest.cpu_temp_provider),
-        line(Reading::GpuTemp, latest.gpu_temp_provider)
-    )
+    match describe(Some(latest), &reading.into(), units) {
+        Ok(value) => {
+            let from = match provider {
+                TemperatureProvider::HwInfoSharedMemory
+                | TemperatureProvider::HwInfoGadgetRegistry => HWINFO,
+                TemperatureProvider::WindowsD3dkmt | TemperatureProvider::WindowsThermalZones => {
+                    "Windows"
+                }
+                other => other.name(),
+            };
+            fill(tr("{} from {}"), &[&value, from])
+        }
+        Err(missing) => explain(&missing),
+    }
 }
 
 fn temperatures(ui: &mut Ui, s: &mut Settings, latest: Option<&Snapshot>, units: Units) {
@@ -298,15 +306,17 @@ fn temperatures(ui: &mut Ui, s: &mut Settings, latest: Option<&Snapshot>, units:
     };
     let mut chosen = program;
     card(ui, |ui| {
-        let help = tr("Automatic asks the programs below that run, and then Windows.");
-        let details = format!("{help}\n{}", status(latest, units));
         choice(
             ui,
             "Temperature source",
-            details,
+            "Automatic asks the programs below that run, and then Windows.",
             &mut chosen,
             &Program::ALL,
         );
+        for reading in [Reading::CpuTemp, Reading::GpuTemp] {
+            let details = temperature(latest, reading, units);
+            row(ui, reading.about().title, details, 0.0, |_| {});
+        }
     });
     if chosen != program {
         s.temperature_source = chosen.source();
@@ -369,7 +379,7 @@ fn network(ui: &mut Ui, s: &mut Settings, lists: &Lists) {
             "Such as 1.1.1.1 or example.com. It is asked every few seconds while a ping is \
              shown, which goes online. Empty turns it off.",
             &mut s.ping_host,
-            "",
+            tr("Off"),
         );
     });
 }

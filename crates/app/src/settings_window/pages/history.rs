@@ -172,15 +172,19 @@ impl Series {
 
 impl Window {
     pub(super) fn history(&mut self, ui: &mut Ui) {
-        self.keeping(ui);
-        if is_searching() || self.settings.record_days == 0 {
-            return;
+        if !is_searching() && self.settings.record_days > 0 {
+            self.past(ui);
         }
+        self.keeping(ui);
+    }
+
+    /// The graphs and the games.
+    fn past(&mut self, ui: &mut Ui) {
         let state = &mut self.pages.history;
         state.follow(ui.ctx(), &self.path);
         ui.ctx().request_repaint_after(LOOK_AGAIN);
 
-        ui.add_space(14.0);
+        ui.add_space(8.0);
         tabs(
             ui,
             &mut state.range,
@@ -256,7 +260,7 @@ impl Window {
             let state = &mut self.pages.history;
             let details: Words = match &state.exported {
                 Some(result) => result.clone().into(),
-                None => "Every minute of the time below, for Excel and others.".into(),
+                None => "Every minute of the time chosen above, for Excel and others.".into(),
             };
             if button(ui, "Spreadsheet", details, "Save") {
                 let ask = Ask::Save("barometer-history.csv", "Spreadsheet", "*.csv");
@@ -332,7 +336,6 @@ fn graph(
     pointed: Option<i64>,
     settings: &Settings,
 ) -> Option<i64> {
-    const AXIS: f32 = 44.0;
     let reading = series.reading;
     let text = |number: f64| {
         let value = Value::number(number);
@@ -375,13 +378,21 @@ fn graph(
     let below = corner + vec2(0.0, 20.0);
     painter.text(below, Align2::LEFT_TOP, details, small.clone(), quiet);
 
-    let plot = Rect::from_min_max(
-        tile.left_top() + vec2(AXIS + 8.0, 54.0),
-        tile.right_bottom() - vec2(16.0, 26.0),
-    );
     let top = reading
         .top()
         .unwrap_or_else(|| round_up(series.whole().1.max(1.0)));
+    let lines = [0.0, 0.5, 1.0].map(|share| {
+        let label = text(top * share);
+        let label = painter.layout_no_wrap(label, small.clone(), quiet);
+        (top * share, label)
+    });
+    // As wide as the longest number, such as "500 KB/s".
+    let axis = lines.iter().map(|(_, label)| label.size().x);
+    let axis = axis.fold(30.0, f32::max).ceil() + 22.0;
+    let plot = Rect::from_min_max(
+        tile.left_top() + vec2(axis, 54.0),
+        tile.right_bottom() - vec2(16.0, 26.0),
+    );
     let start = loaded.now - loaded.range.minutes();
     let x = |minute: i64| {
         let share = (minute - start) as f32 / loaded.range.minutes() as f32;
@@ -392,12 +403,12 @@ fn graph(
         lerp(plot.bottom()..=plot.top(), share)
     };
     let hairline = Stroke::new(1.0, quiet.gamma_multiply(0.25));
-    for share in [0.0, 0.5, 1.0] {
-        let height = y(top * share);
+    for (number, label) in lines {
+        let height = y(number);
         painter.hline(plot.x_range(), height, hairline);
         let place = pos2(plot.left() - 8.0, height);
-        let label = text(top * share);
-        painter.text(place, Align2::RIGHT_CENTER, label, small.clone(), quiet);
+        let area = Align2::RIGHT_CENTER.anchor_size(place, label.size());
+        painter.galley(area.min, label, quiet);
     }
     for minute in loaded.range.marks(loaded.now) {
         let place = pos2(x(minute), plot.bottom() + 6.0);

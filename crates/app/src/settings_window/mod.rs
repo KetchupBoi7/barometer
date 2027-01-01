@@ -3,11 +3,15 @@
 //! It runs as its own process, so the widget doesn't carry its size around.
 //! Changes are saved as they are made, and a running widget picks them up.
 
+#[cfg(test)]
+mod canvas;
 mod controls;
 mod files;
 mod look;
 mod pages;
 mod preview;
+#[cfg(test)]
+mod tests;
 mod updater;
 
 use std::path::{Path, PathBuf};
@@ -546,15 +550,4 @@ fn installed_fonts() -> windows::core::Result<Vec<String>> {
     names.sort_by_key(|name| name.to_lowercase());
     names.dedup();
     Ok(names)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lists_the_default_font() {
-        let fonts = installed_fonts().unwrap();
-        assert!(fonts.iter().any(|name| name.starts_with("Segoe UI")));
-    }
 }

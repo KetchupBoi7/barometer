@@ -319,8 +319,8 @@ impl Window {
         if !self.updater.releases.is_empty() {
             hint(
                 ui,
-                "An older version ignores settings that it doesn't know, so export yours first \
-                 on the App page.",
+                "An older version ignores settings that it doesn't know, so save a copy of yours \
+                 first on the App page.",
             );
         }
         wish

@@ -121,10 +121,21 @@ pub fn value(reading: Reading, value: Option<&Value>, units: Units) -> String {
         Kind::Frames => format!("{number:.0}"),
         Kind::Delay => format!("{number:.0} ms"),
         Kind::Duration => duration(number),
-        Kind::Flag => tr(if value.is_on() { "on" } else { "off" }).into(),
+        Kind::Flag => {
+            let (on, off) = flag(reading);
+            tr(if value.is_on() { on } else { off }).into()
+        }
         Kind::Text => value.text.clone(),
         Kind::Other => other(number, &value.unit),
         Kind::Percent | Kind::Memory | Kind::Temperature | Kind::Extra => String::new(),
+    }
+}
+
+/// What a reading says that only has two states.
+fn flag(reading: Reading) -> (&'static str, &'static str) {
+    match reading {
+        Reading::CpuSlowed | Reading::CardLost | Reading::RestartNeeded => ("yes", "no"),
+        _ => ("on", "off"),
     }
 }
 
@@ -171,7 +182,10 @@ pub fn widest(reading: Reading, now: Option<&Value>, units: Units) -> Vec<String
         Kind::Frames => list(&["888"]),
         Kind::Delay => list(&["888 ms"]),
         Kind::Duration => list(&["88:88", "88d 88h"]),
-        Kind::Flag => list(&[tr("on"), tr("off")]),
+        Kind::Flag => {
+            let (on, off) = flag(reading);
+            list(&[tr(on), tr(off)])
+        }
         Kind::Text | Kind::Other => {
             let text = value(reading, now, units);
             vec![text
@@ -298,6 +312,7 @@ mod tests {
         assert_eq!(text(Reading::BatteryTime, 11_100.0), "3:05");
         assert_eq!(text(Reading::Uptime, 190_000.0), "2d 4h");
         assert_eq!(text(Reading::Vpn, 1.0), "on");
+        assert_eq!(text(Reading::RestartNeeded, 0.0), "no");
         assert_eq!(value(Reading::CpuSpeed, None, units), "--");
         let volts = Value {
             unit: "V".into(),

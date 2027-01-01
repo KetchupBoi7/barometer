@@ -48,6 +48,28 @@ impl From<String> for Words {
 thread_local! {
     static SEARCH: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static FOUND: Cell<usize> = const { Cell::new(0) };
+    /// Where the current card begins. Only its first row has no line above it.
+    static CARD_TOP: Cell<f32> = const { Cell::new(0.0) };
+}
+
+/// Something in front of everything else, with its title. It gets told how much
+/// height is left below that, as the window can be small.
+pub fn dialog<R>(
+    ctx: &Context,
+    title: &'static str,
+    width: f32,
+    add: impl FnOnce(&mut Ui, f32) -> R,
+) -> ModalResponse<R> {
+    const PADDING: i8 = 24;
+    let window = ctx.content_rect().size();
+    let frame = Frame::popup(&ctx.global_style()).inner_margin(PADDING);
+    let sides = 2.0 * f32::from(PADDING);
+    Modal::new(Id::unique(title)).frame(frame).show(ctx, |ui| {
+        ui.set_width(width.min(window.x - sides - 16.0));
+        ui.label(RichText::new(tr(title)).font(look::semibold(20.0)));
+        ui.add_space(8.0);
+        add(ui, window.y - sides - 64.0)
+    })
 }
 
 /// Rows without these words are left out from now on. Empty shows all again.
@@ -92,6 +114,7 @@ pub fn card(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
         .begin(ui);
     let inside = &mut frame.content_ui;
     inside.spacing_mut().item_spacing.y = 0.0;
+    CARD_TOP.set(inside.cursor().top());
     rows(inside);
     if inside.min_rect().height() >= 1.0 {
         inside.set_width(inside.available_width());
@@ -160,10 +183,9 @@ fn row_over(
         details.size().y + 2.0
     };
     let text_height = title.size().y + details_height;
-    let first = ui.min_rect().height() < 1.0;
     let height = text_height.max(32.0) + 2.0 * ROW_PADDING;
     let (outer, _) = ui.allocate_exact_size(vec2(full, height), Sense::hover());
-    if !first {
+    if outer.top() > CARD_TOP.get() + 1.0 {
         ui.painter()
             .hline(outer.x_range().expand(16.0), outer.top(), line);
     }

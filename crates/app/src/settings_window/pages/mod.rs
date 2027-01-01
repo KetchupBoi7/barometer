@@ -74,6 +74,9 @@ const fn about(
     }
 }
 
+#[cfg(test)]
+pub const PAGE_COUNT: usize = PAGES.len();
+
 const PAGES: [About; 12] = [
     about(
         Page::Content,
@@ -396,11 +399,12 @@ impl Window {
 
     /// Whose settings a page changes, if there is a choice.
     fn scopes(&mut self, ui: &mut Ui) {
-        let scopes = self.possible_scopes();
-        if scopes.len() < 2 || self.page.about().keys.is_empty() {
+        let page = self.page;
+        let mut scopes = self.possible_scopes();
+        scopes.retain(|(scope, _)| page.can_change(scope));
+        if scopes.len() < 2 {
             return;
         }
-        let page = self.page;
         let ctx = ui.ctx().clone();
         let current = self.part();
         let name = |scope: &Scope| scopes.iter().find(|(s, _)| s == scope).map(|(_, n)| n);
@@ -409,7 +413,7 @@ impl Window {
             ui.label(RichText::new(tr("Settings for")).weak());
             let shown = name(&current).map_or("", String::as_str);
             drop_down(ui, 230.0, tr("Settings for"), shown, |ui| {
-                for (scope, name) in scopes.iter().filter(|(s, _)| page.can_change(s)) {
+                for (scope, name) in &scopes {
                     controls::entry(ui, &mut chosen, scope.clone(), name);
                 }
             });

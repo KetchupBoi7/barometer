@@ -77,7 +77,12 @@ pub fn text(config: &Path) -> String {
         Some(status) => format!("Widget: {status:?}"),
         None => "Widget: not running".into(),
     });
-    lines.push(format!("Starts with Windows: {}", startup::enabled(config)));
+    let starts = if startup::enabled(config) {
+        "yes"
+    } else {
+        "no"
+    };
+    lines.push(format!("Starts with Windows: {starts}"));
     lines.push(String::new());
     lines.push("Changed settings:".into());
     lines.extend(changed(&loaded));
@@ -88,7 +93,10 @@ pub fn text(config: &Path) -> String {
     );
     lines.push(String::new());
     lines.push("Latest notes:".into());
-    lines.push(journal::latest(config, 40));
+    lines.push(match journal::latest(config, 40) {
+        notes if notes.trim().is_empty() => "  none".into(),
+        notes => notes,
+    });
     without_names(&lines.join("\n"))
 }
 

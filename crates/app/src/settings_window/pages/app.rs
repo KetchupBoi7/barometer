@@ -19,7 +19,7 @@ use super::Page;
 use crate::sensors::apps;
 use crate::settings_window::controls::*;
 use crate::settings_window::files::{self, Ask};
-use crate::settings_window::{look, Window};
+use crate::settings_window::Window;
 use crate::{install, instance, journal, report, startup, store, sync, update};
 
 const HOME: &str = "https://github.com/KetchupBoi7/barometer";
@@ -431,16 +431,16 @@ impl Window {
             }
             toggle(
                 ui,
-                "Write down more",
-                "Keeps detailed notes in a file on this PC, to find out what goes wrong.",
+                "Keep a log",
+                "What barometer does, in a file on this PC. It helps to find out what went wrong.",
                 &mut self.settings.keep_log,
             );
-            if button(ui, "The notes", "Also has notes about crashes.", "Open") {
+            if button(ui, "The log", "Also says when barometer crashed.", "Open") {
                 let file = journal::path(&self.path);
                 if file.exists() {
                     files::open(&file.to_string_lossy());
                 } else {
-                    self.pages.app.said = Some(tr("There are no notes yet.").into());
+                    self.pages.app.said = Some(tr("There is no log yet.").into());
                 }
             }
             if button(ui, "Guide", "How things work, and what to try.", "Open") {
@@ -463,10 +463,7 @@ impl Window {
         let Some(text) = self.pages.app.report.take() else {
             return;
         };
-        let modal = Modal::new(Id::unique("report")).show(ctx, |ui| {
-            ui.set_width(560.0);
-            ui.label(RichText::new(tr("Report a problem")).font(look::semibold(20.0)));
-            ui.add_space(4.0);
+        let modal = dialog(ctx, "Report a problem", 560.0, |ui, room| {
             ui.add(
                 Label::new(tr(
                     "This is all a report says. Copy it, describe the problem on GitHub in your \
@@ -476,7 +473,7 @@ impl Window {
             );
             ui.add_space(8.0);
             ScrollArea::both()
-                .max_height(340.0)
+                .max_height((room - 130.0).min(340.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     let words = RichText::new(&text).small();

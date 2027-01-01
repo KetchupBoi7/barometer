@@ -452,7 +452,7 @@ mod tests {
         });
         assert!(test.at(0, Value::flag(false)).is_empty());
         let alarms = test.at(1, Value::flag(true).named("NVIDIA GeForce"));
-        assert_eq!(alarms[0].title, "A graphics card went missing");
+        assert_eq!(alarms[0].title, "Graphics card missing");
         assert_eq!(alarms[0].text, "NVIDIA GeForce");
     }
 
