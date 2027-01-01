@@ -549,9 +549,15 @@ if ($Install) {
     Check 'it is in the Start menu' (Test-Path $shortcut)
     $listed = Get-ItemProperty $entry -ErrorAction SilentlyContinue
     Check 'Windows lists it' ($version -match [regex]::Escape("$($listed.DisplayVersion)") -and $listed.DisplayVersion) "$($listed.DisplayName) $($listed.DisplayVersion)"
+    # Some people have their temporary files on another drive, where a running program can't go.
+    $other = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 1GB -and "$($_.Name):" -ne $env:SystemDrive } | Select-Object -First 1
+    if ($other) {
+        $env:TEMP = $env:TMP = Join-Path $other.Root 'barometer-temp'
+        [void](New-Item -ItemType Directory -Force $env:TEMP)
+    }
     $installed = Start-Process (Join-Path $home_ 'barometer.exe') -ArgumentList '--uninstall', '--quiet' -PassThru
     $null = $installed.Handle
-    Check 'removing it works' ($installed.WaitForExit(20000) -and $installed.ExitCode -eq 0) "code $($installed.ExitCode)"
+    Check 'removing it works' ($installed.WaitForExit(20000) -and $installed.ExitCode -eq 0) "code $($installed.ExitCode), temporary files in $([IO.Path]::GetTempPath())"
     Check 'nothing is left' (-not (Test-Path $home_) -and -not (Test-Path $shortcut) -and -not (Test-Path $entry))
 }
 Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue

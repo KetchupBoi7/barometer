@@ -1,6 +1,7 @@
 //! Puts barometer among the installed apps of Windows, and takes it away
 //! again. It is only for the current user, so no administrator is needed.
 
+use std::io::ErrorKind;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -161,26 +162,40 @@ pub fn remove(config: &Path, quiet: bool) -> Result<(), String> {
     if !keep {
         forget(config).map_err(|error| error.to_string())?;
     }
-    if !is_installed() {
-        if !quiet {
-            let words = tr("barometer is removed. You can delete its file now.");
-            ask(words, MB_OK | MB_ICONINFORMATION);
-        }
-        return Ok(());
-    }
-    // A running program can't be deleted, but it can be moved. Windows clears
-    // its folder for temporary files from time to time.
-    let away = std::env::temp_dir().join(format!("barometer-removed-{}.exe", std::process::id()));
-    std::fs::rename(&program, away).map_err(|error| error.to_string())?;
-    if let Some(home) = home() {
-        update::remove_leftovers(&program);
+    update::remove_leftovers(&program);
+    let gone = is_installed()
+        && match move_away(&program) {
+            Ok(()) => true,
+            Err(error) if quiet => return Err(error.to_string()),
+            Err(error) => {
+                note!("the program could not be moved: {error}");
+                false
+            }
+        };
+    if let Some(home) = home().filter(|_| gone) {
         // Stays if something else is in there.
         let _ = std::fs::remove_dir(home);
     }
     if !quiet {
-        ask(tr("barometer is removed."), MB_OK | MB_ICONINFORMATION);
+        let words = if gone {
+            tr("barometer is removed.")
+        } else {
+            tr("barometer is removed. You can delete its file now.")
+        };
+        ask(words, MB_OK | MB_ICONINFORMATION);
     }
     Ok(())
+}
+
+/// A running program can't be deleted, but it can be moved on the same drive.
+/// Windows clears its folder for temporary files from time to time. Some people
+/// have theirs on another drive, so this takes the usual one.
+fn move_away(program: &Path) -> std::io::Result<()> {
+    let folder = known_folder(&FOLDERID_LocalAppData).ok_or(ErrorKind::NotFound)?;
+    let folder = folder.join("Temp");
+    std::fs::create_dir_all(&folder)?;
+    let name = format!("barometer-removed-{}.exe", std::process::id());
+    std::fs::rename(program, folder.join(name))
 }
 
 /// Deletes the settings and everything that was written next to them.
@@ -189,7 +204,7 @@ fn forget(config: &Path) -> std::io::Result<()> {
     let _ = std::fs::remove_dir(chronicle::folder(config));
     for file in store::files(config) {
         match std::fs::remove_file(file) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
     }
