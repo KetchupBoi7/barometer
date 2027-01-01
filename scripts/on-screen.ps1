@@ -137,11 +137,18 @@ public static class Screen {
             }
             return true;
         };
-        Each whole = (handle, unused) => { one(handle, unused); EnumChildWindows(handle, one, IntPtr.Zero); return true; };
-        EnumWindows(whole, IntPtr.Zero);
-        // Windows leaves the taskbar out while the Start menu is open.
-        if (TaskbarLevel() > 1) whole(FindWindowW("Shell_TrayWnd", null), IntPtr.Zero);
+        EnumWindows((handle, unused) => { one(handle, unused); EnumChildWindows(handle, one, IntPtr.Zero); return true; }, IntPtr.Zero);
+        // Both leave the taskbar and what is on it out while the Start menu is open.
+        if (TaskbarLevel() > 1) {
+            var taskbar = FindWindowW("Shell_TrayWnd", null);
+            one(taskbar, IntPtr.Zero);
+            Inside(taskbar, one);
+        }
         return all;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
+    static void Inside(IntPtr window, Each each) {
+        for (var child = GetWindow(window, 5); child != IntPtr.Zero; child = GetWindow(child, 2)) { each(child, IntPtr.Zero); Inside(child, each); }
     }
 }
 '@
@@ -227,7 +234,12 @@ function Drag([int]$x, [int]$y, [int]$by, [int]$down = 0) {
 # What only a real pointer shows. Nothing here waits for long.
 function Use-Mouse {
     $middle = { Move-To ($screen.Width / 2) ($screen.Height / 3) }
-    function Get-Place { $now = Get-Mine 'BarometerWidget'; $now.X = ($now.Area.Left + $now.Area.Right) / 2; $now.Y = ($now.Area.Top + $now.Area.Bottom) / 2; $now }
+    function Get-Place {
+        $now = Wait-For { Get-Mine 'BarometerWidget' } 8
+        if (-not $now) { throw 'The widget is gone.' }
+        $now.X = ($now.Area.Left + $now.Area.Right) / 2; $now.Y = ($now.Area.Top + $now.Area.Bottom) / 2
+        $now
+    }
 
     if ([Screen]::SecondsIdle() -gt 65) {
         Set-Setting 'hideIdleMinutes=1'
@@ -298,7 +310,8 @@ function Use-Mouse {
     }
 
     # Small enough to have some room on every taskbar.
-    Set-Setting 'width=80'; Start-Sleep -Milliseconds 700
+    Set-Setting 'width=80'
+    [void](Wait-For { (Get-Mine 'BarometerWidget').Width -le 80 } 5)
     $before = Get-Place
     Drag ($before.Area.Right - 2) $before.Y 30
     $after = Get-Mine 'BarometerWidget'
@@ -350,18 +363,22 @@ function Use-Mouse {
 }
 # Windows lets no new window onto the taskbar while the Start menu is open.
 function Use-StartMenu {
-    $old = (Get-Mine 'BarometerWidget').Handle
+    Close-StartMenu
+    $old = Get-Mine 'BarometerWidget'
     [Screen]::Key(0x5B)
     if (-not (Wait-For { Test-StartMenu } 6)) { Write-Host "     the Start menu doesn't open here"; return }
-    Start-Sleep -Milliseconds 500
-    $level = [Screen]::TaskbarLevel()
-    Set-Setting 'mouse=false' # This needs another window.
-    $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Handle -ne $old) { $now } } 16
+    Start-Sleep -Milliseconds 900 # Until it has appeared.
     Save-Picture 'start-menu' $screen
-    Check 'the Start menu costs no widget' ($null -ne $now) "$now, with the taskbar on level $level"
+    $now = Get-Mine 'BarometerWidget'
+    Check 'the widget stays when the Start menu opens' ($now -and $now.Handle -eq $old.Handle) "$now, with the taskbar on level $([Screen]::TaskbarLevel())"
+    Set-Setting 'mouse=false' # This needs another window.
+    $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Handle -ne $old.Handle) { $now } } 16
+    Start-Sleep -Milliseconds 400
+    Save-Picture 'start-menu-new' $screen
+    Check 'and so does one that needs a new window then' ($null -ne $now) "$now"
     [Screen]::Key(0x1B)
     $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now.Parent -eq 'Shell_TrayWnd' -and -not (Test-StartMenu)) { $now } } 8
-    Check 'and the taskbar has it afterwards' (Test-Inside $now $taskbar) "$now"
+    Check 'which the taskbar takes as soon as it closes' (Test-Inside $now $taskbar) "$now"
     Set-Setting 'mouse=true'
 }
 # What an editor does: others find a changed file.

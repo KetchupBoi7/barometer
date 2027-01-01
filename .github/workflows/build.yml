@@ -99,7 +99,7 @@ jobs:
           - { runner: windows-2022, name: barometer, file: barometer.exe, windows: Server 2022 with the taskbar of Windows 10 }
           - { runner: windows-2025, name: barometer, file: barometer.exe, windows: Server 2025 }
           - { runner: windows-2025, name: barometer, file: barometer.exe, size: 1920x1080, windows: Server 2025 with a larger screen }
-          - { runner: windows-11-arm, name: barometer-arm64, file: barometer-arm64.exe, windows: Windows 11 on ARM }
+          - { runner: windows-11-arm, name: barometer-arm64, file: barometer-arm64.exe, size: 1920x1080, windows: Windows 11 on ARM }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -118,6 +118,14 @@ jobs:
           $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
           New-Item $policy -Force | Out-Null
           New-ItemProperty $policy -Name DisablePrivacyExperience -Value 1 -PropertyType DWord -Force | Out-Null
+          # Explorer has waited with these, and would start them in the middle of the test.
+          Get-CimInstance Win32_StartupCommand | ForEach-Object { Write-Host "Not started: $($_.Name): $($_.Command)" }
+          foreach ($where in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE') {
+            Remove-Item "$where\Microsoft\Windows\CurrentVersion\Run*" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($where in 'CommonStartup', 'Startup') {
+            Get-ChildItem ([Environment]::GetFolderPath($where)) -File -ErrorAction SilentlyContinue | Remove-Item -Force
+          }
           & $welcome | Stop-Process -Force
           Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 12
