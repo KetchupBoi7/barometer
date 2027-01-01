@@ -1,7 +1,7 @@
 //! Keeps the history on this PC: a file for each day, and one with games.
 
 use std::fs::OpenOptions;
-use std::io::{Result, Write};
+use std::io::{ErrorKind, Result, Write};
 use std::path::{Path, PathBuf};
 
 use barometer_core::clock::Stamp;
@@ -80,7 +80,11 @@ fn append(file: &Path, header: &str, line: &str) -> Result<()> {
     }
     let first = first_line(file);
     if first.as_deref() != Some(header) {
-        let old = std::fs::read_to_string(file).unwrap_or_default();
+        let old = match read(file) {
+            // Somebody holds it. The next line comes in a minute.
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            old => old.unwrap_or_default(),
+        };
         let mut text = format!("{header}\n");
         if header == record::header() {
             for row in record::parse(&old) {
@@ -94,6 +98,11 @@ fn append(file: &Path, header: &str, line: &str) -> Result<()> {
         std::fs::write(file, text)?;
     }
     writeln!(OpenOptions::new().append(true).open(file)?, "{line}")
+}
+
+/// Also if another program saved it in an encoding of its own.
+fn read(file: &Path) -> Result<String> {
+    Ok(String::from_utf8_lossy(&std::fs::read(file)?).into_owned())
 }
 
 fn first_line(file: &Path) -> Option<String> {
@@ -136,7 +145,7 @@ pub fn load(config: &Path, since: Stamp) -> Vec<Row> {
     let mut rows = Vec::new();
     for day in days(config) {
         if day >= since.date() {
-            let text = std::fs::read_to_string(day_file(config, &day)).unwrap_or_default();
+            let text = read(&day_file(config, &day)).unwrap_or_default();
             let read = record::parse(&text);
             rows.extend(read.into_iter().filter(|row| row.time >= since));
         }
@@ -146,7 +155,7 @@ pub fn load(config: &Path, since: Stamp) -> Vec<Row> {
 
 /// The games that were played, the latest first.
 pub fn games(config: &Path) -> Vec<Session> {
-    let text = std::fs::read_to_string(folder(config).join(GAMES_FILE)).unwrap_or_default();
+    let text = read(&folder(config).join(GAMES_FILE)).unwrap_or_default();
     let mut sessions = Session::parse(&text);
     sessions.reverse();
     sessions
@@ -158,7 +167,7 @@ pub fn forget(config: &Path) -> Result<()> {
         std::fs::remove_file(day_file(config, &day))?;
     }
     match std::fs::remove_file(folder(config).join(GAMES_FILE)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }
@@ -166,6 +175,7 @@ pub fn forget(config: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
 
     #[test]
     fn keeps_some_days() {
@@ -198,6 +208,12 @@ mod tests {
         let read = load(&config, Stamp::parse("2027-01-05").unwrap());
         assert_eq!(read.len(), 2);
         assert_eq!(read[1], rows[2]);
+        // Held by another program, it stays as it is.
+        let before = std::fs::read(&file).unwrap();
+        let held = OpenOptions::new().read(true).share_mode(0).open(&file);
+        assert!(append(&file, &record::header(), &rows[2].to_csv()).is_err());
+        drop(held);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
         clean(&config, Stamp::parse("2027-01-05 12:00").unwrap(), 2);
         assert_eq!(days(&config), ["2027-01-04", "2027-01-05"]);
         clean(&config, Stamp::parse("2027-01-05 12:00").unwrap(), 0);
