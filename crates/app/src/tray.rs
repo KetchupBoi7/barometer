@@ -148,6 +148,7 @@ impl Drop for Tray {
 }
 
 /// Reaches the icon from the widget's thread.
+#[derive(Clone)]
 pub struct TrayLink {
     window: isize,
     news: Sender<News>,
@@ -733,7 +734,11 @@ fn show_menu(window: HWND, at: POINT) {
         change(&mut config.base)
     }) {
         Ok(()) => widget.reload(),
-        Err(error) => note!("the settings could not be saved: {error}"),
+        Err(error) => {
+            note!("the settings could not be saved: {error}");
+            // Says so if there is a mistake in the file.
+            widget.reload();
+        }
     };
     match choices.swap_remove(chosen - 1) {
         Choice::Settings(page) => open_settings(page),

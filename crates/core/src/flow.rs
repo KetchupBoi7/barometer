@@ -151,7 +151,7 @@ pub struct Reduction {
     pub rows: usize,
     pub graphs: bool,
     pub details: bool,
-    /// Columns left out at the end.
+    /// Items left out at the end.
     pub dropped: usize,
 }
 
@@ -169,12 +169,14 @@ struct Widths {
     total: f64,
 }
 
-fn columns(settings: &Settings, rows: usize) -> Vec<Column> {
+fn columns(settings: &Settings, reduction: Reduction) -> Vec<Column> {
+    let kept = settings.items.len().saturating_sub(reduction.dropped);
     let mut columns: Vec<Column> = Vec::new();
-    for (index, item) in settings.items.iter().enumerate() {
+    for (index, item) in settings.items.iter().take(kept).enumerate() {
         let room = columns
             .last_mut()
-            .filter(|column| !item.is_tall() && !column.tall && column.items.len() < rows);
+            .filter(|column| !item.is_tall() && !column.tall)
+            .filter(|column| column.items.len() < reduction.rows);
         match room {
             Some(column) => column.items.push(index),
             None => columns.push(Column {
@@ -199,7 +201,7 @@ fn graph_beside(item: &Item) -> bool {
 }
 
 impl Reduction {
-    /// From everything down to the first column, in the order in which they are
+    /// From everything down to the first item, in the order in which they are
     /// tried.
     pub fn all(settings: &Settings) -> Vec<Self> {
         let rows = settings.item_rows as usize;
@@ -213,7 +215,7 @@ impl Reduction {
             });
         }
         for rows in [rows, 1] {
-            for dropped in 0..columns(settings, rows).len() {
+            for dropped in 0..settings.items.len() {
                 all.push(Self {
                     rows,
                     graphs: false,
@@ -238,8 +240,7 @@ impl Layout {
         exact: bool,
     ) -> Option<Self> {
         let (available_height, available_width) = available;
-        let mut columns = columns(settings, reduction.rows);
-        columns.truncate(columns.len().saturating_sub(reduction.dropped));
+        let columns = columns(settings, reduction);
         if columns.is_empty() || font.items.len() != settings.items.len() {
             return None;
         }
@@ -760,9 +761,10 @@ pub(crate) mod tests {
             check(&layout);
             widths.push((layout.width, layout.items.len()));
         }
-        assert_eq!(widths[0].1, 4);
         assert!(widths[0].0 > widths[1].0 && widths[1].0 > widths[2].0);
-        assert_eq!(widths.last().unwrap().1, 1);
+        let counts: Vec<usize> = widths.iter().map(|(_, items)| *items).collect();
+        // One item after the other, first in two rows and then in one.
+        assert_eq!(counts, [4, 4, 4, 3, 2, 1, 4, 3, 2, 1]);
         // What needs more than there is, isn't offered.
         assert!(
             Layout::flow(&settings, &font, all(&settings), (48.0, Some(200.0)), false).is_none()

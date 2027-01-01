@@ -515,16 +515,26 @@ pub const APP_KEYS: &[&str] = &[
     "keepLog",
 ];
 
+/// The line and the kind of the first mistake that makes a whole settings file
+/// unreadable, such as a missing quotation mark.
+pub fn mistake(text: &str) -> Option<(usize, String)> {
+    let error = text.parse::<toml::Table>().err()?;
+    let before = error.span().and_then(|span| text.get(..span.start));
+    let line = before.map_or(1, |before| before.matches('\n').count() + 1);
+    Some((line, error.message().trim().into()))
+}
+
 impl Settings {
     /// Reads settings, keeping every valid value. A bad entry falls back to its
     /// default and is reported, rather than discarding the whole file.
     pub fn from_toml(text: &str) -> (Self, Vec<String>) {
         match text.parse::<toml::Table>() {
             Ok(table) => Self::from_table(table),
-            Err(error) => (
-                Self::default(),
-                vec![format!("settings file unreadable: {}", error.message())],
-            ),
+            Err(_) => {
+                let (line, mistake) = mistake(text).unwrap_or_default();
+                let problem = format!("settings file unreadable: line {line}: {mistake}");
+                (Self::default(), vec![problem])
+            }
         }
     }
 
@@ -861,6 +871,19 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_line_with_a_mistake() {
+        assert_eq!(mistake(""), None);
+        assert_eq!(mistake("width = 300\nmystery = 1"), None);
+        let (line, what) = mistake("width = 300\n\nfontFamily = \"Segoe UI\nfontSize = 9").unwrap();
+        assert_eq!(line, 3);
+        assert!(!what.is_empty() && !what.contains('\n'), "{what}");
+        assert_eq!(mistake("width = 300\nwidth = 400").unwrap().0, 2);
+        let (settings, problems) = Settings::from_toml("width = 300\nwidth");
+        assert_eq!(settings, Settings::default());
+        assert!(problems[0].contains("line 2"), "{problems:?}");
+    }
 
     #[test]
     fn sets_one_value() {

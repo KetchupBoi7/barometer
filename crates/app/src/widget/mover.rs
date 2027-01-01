@@ -586,6 +586,7 @@ impl Widget {
             let around = Around {
                 backdrop: Some(Backdrop { color, margin }),
                 solid: false,
+                ..Around::default()
             };
             let surface = self
                 .renderer

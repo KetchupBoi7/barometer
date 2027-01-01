@@ -40,9 +40,13 @@ impl Adapter {
 
     /// A graphics card that someone could hold in their hands.
     pub fn is_card(&self) -> bool {
-        // Windows' own stand-in for when there is no card has that name.
-        let stand_in = self.name.starts_with("Microsoft Basic");
-        !self.name.is_empty() && !self.compute_only && !self.made_up && !stand_in
+        !self.name.is_empty() && !self.compute_only && !self.made_up && !self.stands_in()
+    }
+
+    /// Windows' own, for when there is no card or no driver for it. It has no
+    /// readings.
+    fn stands_in(&self) -> bool {
+        self.name.starts_with("Microsoft Basic")
     }
 
     /// The part of a performance counter's name that identifies this card.
@@ -179,7 +183,7 @@ fn from_driver<'a>(all: &'a [Adapter], filter: &str) -> Option<&'a Adapter> {
     let mut best: Option<&Adapter> = None;
     for candidate in all {
         let suits = candidate.name.to_lowercase().contains(filter);
-        if !suits || candidate.compute_only || candidate.made_up {
+        if !suits || candidate.compute_only || candidate.made_up || candidate.stands_in() {
             continue;
         }
         // Most dedicated memory, then one with a name, then most shared.
@@ -209,6 +213,9 @@ fn from_dxgi(filter: &str) -> Option<Adapter> {
             shared: description.SharedSystemMemory as u64,
             ..Adapter::default()
         };
+        if candidate.stands_in() {
+            continue;
+        }
         if !filter.is_empty() {
             if candidate.name.to_lowercase().contains(filter) {
                 return Some(candidate);
@@ -299,6 +306,22 @@ mod tests {
             ..Adapter::default()
         };
         assert_eq!(adapter.counter_key(), "luid_0x00000000_0x00001a2b");
+    }
+
+    #[test]
+    fn a_stand_in_is_no_card() {
+        let named = |name: &str, dedicated| Adapter {
+            name: name.into(),
+            dedicated,
+            shared: 8 * GIB,
+            ..Adapter::default()
+        };
+        let stand_in = named("Microsoft Basic Render Driver", 2 * GIB);
+        assert!(!stand_in.is_card());
+        assert_eq!(from_driver(std::slice::from_ref(&stand_in), ""), None);
+        let all = [stand_in, named("Intel(R) UHD Graphics", 128 << 20)];
+        assert_eq!(from_driver(&all, ""), Some(&all[1]));
+        assert_eq!(from_driver(&all, "microsoft"), None);
     }
 
     #[test]

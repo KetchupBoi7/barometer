@@ -2,14 +2,22 @@
 
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use windows::core::w;
+use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+};
+use windows::Win32::System::Threading::{
+    CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE,
+};
 
 use barometer_core::config::Config;
 use barometer_core::notes::Notes;
 use barometer_core::positions::Places;
+use barometer_core::settings;
 
 /// Next to the program if there is a settings file, or an empty file with that
 /// name: then everything stays in one folder, such as on a USB stick.
@@ -44,6 +52,51 @@ pub fn load(path: &Path) -> (Config, Vec<String>) {
             vec![format!("settings file unreadable: {error}")],
         ),
     }
+}
+
+/// The line and the kind of a mistake that makes the whole file unreadable.
+pub fn mistake(path: &Path) -> Option<(usize, String)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    settings::mistake(text.trim_start_matches('\u{feff}'))
+}
+
+/// Tells whenever the file is another one than before, whoever changed it.
+pub fn follow(path: &Path, changed: impl Fn() + Send + 'static) {
+    /// Some editors save in several steps.
+    const SETTLE: Duration = Duration::from_millis(300);
+    /// The folder may not exist yet, or be on a drive that comes and goes.
+    const LATE: Duration = Duration::from_secs(10);
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
+    let folder = HSTRING::from(path.parent().unwrap_or(&path).as_os_str());
+    let state = move || {
+        let about = std::fs::metadata(&path).ok()?;
+        Some((about.modified().ok()?, about.len()))
+    };
+    std::thread::spawn(move || {
+        let mut known = state();
+        loop {
+            let kinds = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
+            let watch = unsafe { FindFirstChangeNotificationW(&folder, false, kinds) };
+            let Ok(watch) = watch else {
+                std::thread::sleep(LATE);
+                continue;
+            };
+            loop {
+                let now = state();
+                if now != known {
+                    known = now;
+                    changed();
+                }
+                let told = unsafe { WaitForSingleObject(watch, INFINITE) };
+                std::thread::sleep(SETTLE);
+                let goes_on = unsafe { FindNextChangeNotification(watch) };
+                if told != WAIT_OBJECT_0 || goes_on.is_err() {
+                    break;
+                }
+            }
+            let _ = unsafe { FindCloseChangeNotification(watch) };
+        }
+    });
 }
 
 /// Keeps other barometers from changing the files at the same time. Without it,
@@ -95,11 +148,20 @@ pub fn save(path: &Path, config: &Config) -> Result<()> {
 /// Changes something in the file, whoever wrote it last.
 pub fn change(path: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
     let _lock = Lock::take();
-    let old = load(path).0;
+    if let Some((line, mistake)) = mistake(path) {
+        // Saving would replace everything in it, because of one wrong letter.
+        let problem = format!("line {line} of the settings file is wrong: {mistake}");
+        return Err(Error::new(ErrorKind::InvalidData, problem));
+    }
+    let (old, problems) = load(path);
     let mut config = old.clone();
     change(&mut config);
     if config == old {
         return Ok(());
+    }
+    if !problems.is_empty() {
+        // What could not be used gets lost.
+        let _ = back_up(path);
     }
     save(path, &config)
 }
@@ -257,6 +319,55 @@ mod tests {
         assert!(std::fs::read_to_string(copy).unwrap().contains("mystery"));
 
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_typo_does_not_cost_the_other_settings() {
+        let folder = folder("typo");
+        let path = folder.join("config.toml");
+        std::fs::create_dir_all(&folder).unwrap();
+        let typo = "width = 500\nfontFamily = \"Arial";
+        std::fs::write(&path, typo).unwrap();
+        assert_eq!(mistake(&path).unwrap().0, 2);
+        let problem = change(&path, |config| config.base.font_size = 14).unwrap_err();
+        assert!(problem.to_string().contains("line 2"), "{problem}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), typo);
+
+        // Something unknown only costs itself, and stays in the copy.
+        std::fs::write(&path, "width = 500\nmystery = 1").unwrap();
+        assert_eq!(mistake(&path), None);
+        change(&path, |config| config.base.font_size = 14).unwrap();
+        let settings = load(&path).0.base;
+        assert_eq!((settings.width, settings.font_size), (500, 14));
+        let copy = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
+        assert!(copy.contains("mystery"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn notices_edits_by_hand() {
+        let folder = folder("follow");
+        let path = folder.join("config.toml");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&path, "width = 500").unwrap();
+        let (sender, changes) = std::sync::mpsc::channel();
+        follow(&path, move || {
+            let _ = sender.send(());
+        });
+        let wait = |milliseconds| changes.recv_timeout(Duration::from_millis(milliseconds));
+        assert!(wait(200).is_err());
+        std::fs::write(&path, "width = 5000").unwrap();
+        assert!(wait(5000).is_ok());
+        // Another file says nothing about this one.
+        std::fs::write(folder.join("config.log"), "something").unwrap();
+        assert!(wait(700).is_err());
+        // Many programs replace the file instead of writing into it.
+        replace(&path, "width = 400").unwrap();
+        assert!(wait(5000).is_ok());
+        std::fs::remove_file(&path).unwrap();
+        assert!(wait(5000).is_ok());
+        assert!(wait(700).is_err());
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

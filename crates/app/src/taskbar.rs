@@ -114,6 +114,26 @@ impl Scanner {
     }
 }
 
+/// What a scan found.
+struct Seen {
+    geometry: Geometry,
+    /// Windows 11 puts everything on a taskbar inside one frame.
+    framed: bool,
+}
+
+impl Seen {
+    /// Whether this scan missed what an earlier one found. While one of its
+    /// menus is open, Windows 11 shows other programs only that menu, as if the
+    /// rest of the taskbar were empty.
+    fn is_covered(&self, before: &Self) -> bool {
+        let size = |seen: &Self| {
+            let bar = &seen.geometry.taskbar;
+            (seen.geometry.scale, bar.length, bar.thickness)
+        };
+        before.framed && !self.framed && size(before) == size(self)
+    }
+}
+
 /// What the next round has to do.
 #[derive(Default)]
 struct Work {
@@ -155,7 +175,7 @@ fn scan_loop(requests: &Receiver<Request>, publish: impl Fn(Update)) -> Result<(
         CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?
     };
     let mut bars: Vec<Bar> = Vec::new();
-    let mut known: HashMap<isize, Geometry> = HashMap::new();
+    let mut known: HashMap<isize, Seen> = HashMap::new();
     let mut work = Work {
         find: true,
         ..Work::default()
@@ -178,14 +198,23 @@ fn scan_loop(requests: &Receiver<Request>, publish: impl Fn(Update)) -> Result<(
             }
             let started = Instant::now();
             match scan(&automation, bar) {
-                Ok(geometry) => {
+                Ok(seen) => {
                     log!(
                         "scan took {:.0} ms",
                         started.elapsed().as_secs_f64() * 1000.0
                     );
-                    if known.get(&bar.window) != Some(&geometry) {
+                    let before = known.get(&bar.window);
+                    if before.is_some_and(|before| seen.is_covered(before)) {
+                        log!("a menu covers the taskbar");
+                        let soon = Instant::now() + LATE_TASKBAR;
+                        work.again.get_or_insert(soon);
+                        continue;
+                    }
+                    let changed = before.is_none_or(|b| b.geometry != seen.geometry);
+                    let geometry = seen.geometry.clone();
+                    known.insert(bar.window, seen);
+                    if changed {
                         log!("taskbar changed: {geometry:?}");
-                        known.insert(bar.window, geometry.clone());
                         publish(Update::Geometry(geometry));
                     }
                 }
@@ -222,11 +251,11 @@ fn scan_loop(requests: &Receiver<Request>, publish: impl Fn(Update)) -> Result<(
     }
 }
 
-fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Geometry> {
+fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Seen> {
     let window = HWND(bar.window as *mut _);
     let mut frame = RECT::default();
     let mut found: Vec<(RECT, Part)> = Vec::new();
-    let mut modern = false;
+    let (mut modern, mut framed) = (false, false);
     unsafe {
         GetWindowRect(window, &mut frame)?;
         let cache = automation.CreateCacheRequest()?;
@@ -252,6 +281,7 @@ fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Geometry> {
             let id = String::from_utf16_lossy(&element.CachedAutomationId()?);
             let kind = element.CachedControlType()?;
             modern |= class.starts_with("Taskbar.");
+            framed |= class == FRAME;
             if let Some(part) = part(&class, &id, kind) {
                 found.push((element.CachedBoundingRectangle()?, part));
             }
@@ -268,12 +298,13 @@ fn scan(automation: &IUIAutomation, bar: &Bar) -> Result<Geometry> {
             add_classic_parts(&mut found, &windows_inside(window));
         }
         let scale = f64::from(GetDpiForWindow(window)) / 96.0;
-        Ok(Geometry {
+        let geometry = Geometry {
             window: bar.window,
             scale,
             area: shown_area(frame, bar.monitor.bounds),
             taskbar: describe(found, frame, scale),
-        })
+        };
+        Ok(Seen { geometry, framed })
     }
 }
 
@@ -415,6 +446,9 @@ fn describe(mut found: Vec<(RECT, Part)>, frame: RECT, scale: f64) -> Taskbar {
     }
 }
 
+/// The whole bar.
+const FRAME: &str = "Taskbar.TaskbarFrameAutomationPeer";
+
 /// What something on the taskbar is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Part {
@@ -439,8 +473,8 @@ fn part(class: &str, id: &str, kind: UIA_CONTROLTYPE_ID) -> Option<Part> {
 }
 
 fn is_obstacle(class: &str, id: &str, kind: UIA_CONTROLTYPE_ID) -> bool {
-    if class == "Taskbar.TaskbarFrameAutomationPeer" {
-        return false; // The whole bar.
+    if class == FRAME {
+        return false;
     }
     // The original mod's text, so both widgets can run side by side.
     let original = class == "TextBlock"
@@ -588,6 +622,29 @@ mod tests {
         assert_eq!(bar.start_button, Some(701.6));
         assert_eq!(bar.apps_end, Some(816.0));
         assert_eq!(bar.tray, Some(1458.4));
+    }
+
+    #[test]
+    fn a_menu_does_not_empty_the_taskbar() {
+        let seen = |length, framed| Seen {
+            geometry: Geometry {
+                window: 1,
+                scale: 1.0,
+                area: RECT::default(),
+                taskbar: Taskbar {
+                    length,
+                    ..Taskbar::default()
+                },
+            },
+            framed,
+        };
+        let before = seen(1920.0, true);
+        assert!(seen(1920.0, false).is_covered(&before));
+        assert!(!seen(1920.0, true).is_covered(&before));
+        // Another size matters more than what may be missing.
+        assert!(!seen(1280.0, false).is_covered(&before));
+        // Older taskbars have no frame at all.
+        assert!(!seen(1920.0, false).is_covered(&seen(1920.0, false)));
     }
 
     #[test]

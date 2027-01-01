@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, Result, GUID, HSTRING, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM,
+    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -428,6 +428,10 @@ pub fn run(path: PathBuf) -> Result<()> {
         let panel = Panel::start(link);
         crate::watcher::start(path.clone(), tray.link());
         crate::sync::start(path.clone(), tray.link());
+        store::follow(&path, move || notify.post(RELOAD));
+        if store::mistake(&path).is_some() {
+            notify.post(RELOAD); // Which tells about it.
+        }
         let mut widget = Widget {
             state: WidgetState::default(),
             renderer: Renderer::new()?,
@@ -659,8 +663,21 @@ impl Widget {
             RELOAD => {
                 // The disk could be slow, and this thread must not wait.
                 let (path, sender) = (self.path.clone(), self.loaded.0.clone());
-                let notify = Notify(self.control.0 as isize);
+                let (notify, tray) = (Notify(self.control.0 as isize), self.tray.clone());
                 std::thread::spawn(move || {
+                    if let Some((line, mistake)) = store::mistake(&path) {
+                        // Somebody edits it by hand. Better the old settings
+                        // than none.
+                        note!("settings: line {line}: {mistake}");
+                        let values = [line.to_string(), mistake];
+                        let text = tr("Nothing changes until line {} is right: {}");
+                        tray.notify(Message {
+                            title: tr("The settings file can't be read").into(),
+                            text: fill(text, &values.each_ref().map(String::as_str)),
+                            opens: Some("app"),
+                        });
+                        return;
+                    }
                     let (loaded, problems) = Loaded::read(&path);
                     for problem in problems {
                         note!("settings: {problem}");
@@ -1002,6 +1019,8 @@ impl Widget {
     }
 
     fn forget_places_on(&mut self, window: isize) {
+        // Something else could be there now.
+        self.mouse.held = None;
         for view in &mut self.views {
             if matches!(&view.ground, Ground::Bar(bar) if bar.window == window) {
                 view.forget_place();
@@ -1336,19 +1355,28 @@ impl Widget {
             layout.height,
             layout.scale
         );
-        let view = &mut self.views[index];
-        let position = found.position;
-        view.previous = position.start;
-        view.span = Some(Interval {
-            start: position.start,
-            end: position.start + position.length,
-        });
-        view.placed = Some(Placed {
+        let mut placed = Placed {
             layout,
             font,
             corner,
+            space: RECT::default(),
             drawn: None,
-        });
+        };
+        let position = found.position;
+        let mut span = Interval {
+            start: position.start,
+            end: position.start + position.length,
+        };
+        let window = view.window.0 as isize;
+        if let Some(held) = self.mouse.held.filter(|held| held.window == window) {
+            placed.reach(held.area);
+            span.start = span.start.min(held.span.start);
+            span.end = span.end.max(held.span.end);
+        }
+        let view = &mut self.views[index];
+        view.previous = position.start;
+        view.span = Some(span);
+        view.placed = Some(placed);
         Ok(())
     }
 
@@ -1388,6 +1416,7 @@ impl Widget {
         if placed.drawn.as_ref() != Some(&(scene.clone(), alpha)) {
             let around = Around {
                 solid: view.settings.mouse || floats,
+                space: placed.space,
                 ..Around::default()
             };
             let surface =

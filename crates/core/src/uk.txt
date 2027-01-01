@@ -997,6 +997,8 @@ Not set
 Не задано
 Nothing
 Нічого
+Nothing changes until line {} is right: {}
+Нічого не зміниться, доки не виправити рядок {}: {}
 Nothing from this time yet. barometer writes down one line each minute while it runs.
 За цей час ще нічого немає. barometer записує один рядок щохвилини, поки працює.
 Nothing happens yet
@@ -1537,6 +1539,8 @@ The same key is in it twice
 Та сама клавіша трапляється двічі
 The same settings on several PCs
 Однакові налаштування на кількох ПК
+The settings file can't be read
+Не вдається прочитати файл налаштувань
 The settings file was repaired
 Файл налаштувань виправлено
 The shared file can't be read yet.

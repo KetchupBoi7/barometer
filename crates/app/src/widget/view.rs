@@ -77,10 +77,43 @@ pub struct View {
 pub struct Placed {
     pub layout: Layout,
     pub font: Font,
-    /// Where the top left corner goes: on its taskbar, or on the screen.
+    /// Where the window's top left corner goes: on its taskbar, or on the screen.
     pub corner: POINT,
+    /// How much larger the window is than the widget, on each side.
+    pub space: RECT,
     /// What the window shows now, and how visible that is.
     pub drawn: Option<(Scene, u8)>,
+}
+
+impl Placed {
+    /// The place of the whole window.
+    pub fn area(&self) -> RECT {
+        let (corner, space) = (self.corner, self.space);
+        RECT {
+            left: corner.x,
+            top: corner.y,
+            right: corner.x + space.left + self.layout.width as i32 + space.right,
+            bottom: corner.y + space.top + self.layout.height as i32 + space.bottom,
+        }
+    }
+
+    /// Makes the window large enough to cover this too. The widget in it stays
+    /// where it is.
+    pub fn reach(&mut self, area: RECT) {
+        let own = self.area();
+        let more = RECT {
+            left: (own.left - area.left).max(0),
+            top: (own.top - area.top).max(0),
+            right: (area.right - own.right).max(0),
+            bottom: (area.bottom - own.bottom).max(0),
+        };
+        self.corner.x -= more.left;
+        self.corner.y -= more.top;
+        self.space.left += more.left;
+        self.space.top += more.top;
+        self.space.right += more.right;
+        self.space.bottom += more.bottom;
+    }
 }
 
 /// Lets something appear or disappear within a moment.
@@ -221,7 +254,14 @@ impl View {
     pub fn area(&self) -> RECT {
         let mut area = RECT::default();
         let _ = unsafe { GetWindowRect(self.window, &mut area) };
-        area
+        let space = self.placed.as_ref().map(|placed| placed.space);
+        let space = space.unwrap_or_default();
+        RECT {
+            left: area.left + space.left,
+            top: area.top + space.top,
+            right: area.right - space.right,
+            bottom: area.bottom - space.bottom,
+        }
     }
 
     pub fn hide(&mut self) {

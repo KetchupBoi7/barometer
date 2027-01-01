@@ -237,7 +237,9 @@ In `%APPDATA%\barometer`, or beside the program in a portable copy:
 | `config.log` | What happened. It never leaves the PC by itself |
 
 A setting that can't be used falls back to its default, and barometer keeps a copy of
-such a file before it saves over it.
+such a file before it saves over it. With a mistake that makes the whole file
+unreadable, such as a missing quotation mark, a message names the line. Until it is
+right, the widget goes on as before and nothing else changes the file.
 
 **Portable:** a file called `barometer.toml` next to the program is used instead of the
 folder. **Portable copy** on the **App** page makes one.

@@ -111,6 +111,8 @@ pub struct Around {
     /// Windows sends no mouse messages for fully transparent pixels. This makes
     /// them count, without anyone being able to see it.
     pub solid: bool,
+    /// How much further that reaches on each side, in physical pixels.
+    pub space: RECT,
 }
 
 /// How large a picture is in physical pixels, and how many of them make up a
@@ -321,8 +323,10 @@ impl Renderer {
         around: Around,
     ) -> Result<&Surface> {
         let margin = around.backdrop.map_or(0, |backdrop| backdrop.margin);
-        let width = canvas.width as i32 + 2 * margin;
-        let height = canvas.height as i32 + 2 * margin;
+        let space = around.space;
+        let (left, top) = (margin + space.left, margin + space.top);
+        let width = left + canvas.width as i32 + margin + space.right;
+        let height = top + canvas.height as i32 + margin + space.bottom;
         self.paint(width, height, |this| unsafe {
             if around.solid {
                 this.target.Clear(Some(&D2D1_COLOR_F {
@@ -334,7 +338,7 @@ impl Renderer {
                 this.fill_box(width, height, canvas.scale, color, 0.3, color)?;
             }
             this.target
-                .SetTransform(&Matrix3x2::translation(margin as f32, margin as f32));
+                .SetTransform(&Matrix3x2::translation(left as f32, top as f32));
             for shape in &scene.back {
                 this.draw_shape(shape)?;
             }

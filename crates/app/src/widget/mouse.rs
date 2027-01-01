@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use windows::core::Result;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -12,9 +12,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use barometer_core::action::Action;
 use barometer_core::flow::ItemCells;
-use barometer_core::placement::SNAP;
+use barometer_core::placement::{Interval, SNAP};
 use barometer_core::positions::Floating;
-use barometer_core::settings::{Scroll, WidthMode};
+use barometer_core::settings::{Background, Scroll, WidthMode};
 
 use super::mover::{dropped, floating_place, share_down};
 use super::{with_widget, Ground, Notify, Widget, CLICK, HOVER, RELOAD};
@@ -45,6 +45,7 @@ pub struct Mouse {
     waiting: Option<isize>,
     /// Parts of a step that a fine wheel has turned.
     wheel: i32,
+    pub held: Option<Held>,
     stretching: Option<Stretch>,
     carrying: Option<Carry>,
     /// The widget that the big panel belongs to.
@@ -67,6 +68,18 @@ struct Press {
 enum Edge {
     Left,
     Right,
+}
+
+/// Where a widget was before the wheel brought another view. The next one can
+/// be smaller, and the pointer must not fall off while it goes through them.
+/// So all of this counts as the widget until the pointer leaves it.
+#[derive(Clone, Copy)]
+pub struct Held {
+    pub window: isize,
+    /// In physical pixels, on its taskbar or on the screen.
+    pub area: RECT,
+    /// The same along the taskbar.
+    pub span: Interval,
 }
 
 /// An edge is being pulled.
@@ -222,10 +235,13 @@ impl Widget {
                 self.perform(&action, Some(index))
             }
             Input::Middle => {
+                self.rest_no_more();
                 let action = self.views[index].settings.middle_click.clone();
                 self.perform(&action, Some(index))
             }
             Input::Right => {
+                // The details would appear on top of the menu.
+                self.rest_no_more();
                 let action = self.views[index].settings.right_click.clone();
                 self.perform(&action, Some(index))
             }
@@ -255,6 +271,7 @@ impl Widget {
             );
             if self.views[index].ground.floats() && far > slack {
                 self.mouse.pressed = None;
+                self.mouse.held = None;
                 let area = self.views[index].area();
                 let view = &self.views[index];
                 let positions = self.places.of(&view.name);
@@ -294,7 +311,26 @@ impl Widget {
         if self.views[index].hover.take().is_some() {
             self.draw(index, Instant::now())?;
         }
+        if self.mouse.held.take().is_some() {
+            self.views[index].forget_place();
+            self.refresh()?;
+        }
         Ok(())
+    }
+
+    /// Lets the pointer stay on a widget whose next view may be smaller.
+    fn hold(&mut self, index: usize) {
+        let view = &self.views[index];
+        let window = view.window.0 as isize;
+        // There, the additional part would be seen.
+        let blurred = view.ground.floats() && view.settings.background == Background::Blur;
+        if self.mouse.inside != Some(window) || blurred {
+            return;
+        }
+        if let (Some(placed), Some(span)) = (&view.placed, view.span) {
+            let area = placed.area();
+            self.mouse.held = Some(Held { window, area, span });
+        }
     }
 
     /// The pointer has stayed on a widget for a while.
@@ -352,6 +388,7 @@ impl Widget {
         match self.views[index].settings.scroll {
             Scroll::Nothing => Ok(()),
             Scroll::Views => {
+                self.hold(index);
                 let action = if steps > 0 {
                     Action::PreviousView
                 } else {
@@ -409,7 +446,8 @@ impl Widget {
         let area = view.area();
         let edge = (EDGE * self.scale_of(index)).round() as i32;
         // Something has to be left between them.
-        if area.right - area.left < 4 * edge {
+        let narrow = area.right - area.left < 4 * edge;
+        if narrow || !(area.left..area.right).contains(&point.x) {
             return None;
         }
         if point.x < area.left + edge {
@@ -493,6 +531,7 @@ impl Widget {
     fn grab_edge(&mut self, index: usize, edge: Edge, at: POINT) {
         let view = &self.views[index];
         let Some(span) = view.span else { return };
+        self.mouse.held = None;
         self.mouse.stretching = Some(Stretch {
             window: view.window.0 as isize,
             edge,

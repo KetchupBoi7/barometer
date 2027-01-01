@@ -166,6 +166,14 @@ pub fn free_gaps(taskbar: &Taskbar) -> Vec<Interval> {
     gaps
 }
 
+/// The most that a widget can take.
+fn largest_gap(taskbar: &Taskbar) -> f64 {
+    let lengths = free_gaps(taskbar)
+        .into_iter()
+        .map(|gap| gap.end - gap.start);
+    lengths.fold(0.0, f64::max)
+}
+
 /// The best gap for a widget of this length, or of at least `minimum` of it.
 fn position_for(
     taskbar: &Taskbar,
@@ -246,9 +254,7 @@ fn resolve_exact(
     }
     // As much as the standard layout may shrink.
     let smallest = (MINIMUM_FONT / f64::from(settings.font_size)).max(0.85);
-    let room = free_gaps(taskbar)
-        .iter()
-        .fold(0.0, |most: f64, gap| most.max(gap.end - gap.start));
+    let room = largest_gap(taskbar);
     let height = taskbar.thickness;
     let fit = |stretched: &dyn Fn(f64) -> Layout| {
         let natural = stretched(0.0);
@@ -489,14 +495,23 @@ fn resolve_items(
         return None;
     }
     let attempt = |reduction: Reduction, scale: f64| {
-        let room = (taskbar.thickness / scale, width.map(|width| width / scale));
-        let layout = Layout::flow(settings, font, reduction, room, exact)?;
-        let position = position_for(taskbar, preferred, layout.width * scale, 1.0)?;
-        Some(Placement {
-            position,
-            layout,
-            scale,
-        })
+        let within = |width: Option<f64>| {
+            let room = (taskbar.thickness / scale, width.map(|width| width / scale));
+            let layout = Layout::flow(settings, font, reduction, room, exact)?;
+            let position = position_for(taskbar, preferred, layout.width * scale, 1.0)?;
+            Some(Placement {
+                position,
+                layout,
+                scale,
+            })
+        };
+        // Graphs take all of a width. If that were more than is free, they would
+        // not fit anywhere, although shorter ones do.
+        let most = largest_gap(taskbar);
+        match width {
+            Some(width) => within(Some(width.min(most))),
+            None => within(None).or_else(|| within(Some(most))),
+        }
     };
     let reductions = Reduction::all(settings);
     reductions
@@ -600,13 +615,48 @@ mod tests {
         let tiny = place(50, &taskbar).unwrap();
         assert!(tiny.position.length <= 50.0 && tiny.layout.items.len() < 4);
         assert!(place(0, &taskbar).is_none());
-        // Without room for all of it, the taskbar decides.
-        let full = place(410, &bar(300.0, 48.0, &[])).unwrap();
-        assert!(full.position.length <= 288.0);
+        // Every width has room for something, and more of it for more.
+        let mut shown = Vec::new();
+        for width in (30..=410).rev() {
+            shown.push(place(width, &taskbar).map_or(0, |place| place.layout.items.len()));
+        }
+        assert!(
+            shown.is_sorted_by(|wide, narrow| wide >= narrow),
+            "{shown:?}"
+        );
+        shown.dedup();
+        assert_eq!(shown, [4, 3, 2, 1, 0]);
         let mut side = bar(1000.0, 60.0, &[]);
         side.vertical = true;
         let side = place(410, &side).unwrap();
         assert_eq!(side.layout.items.len(), 4);
+    }
+
+    #[test]
+    fn custom_graphs_take_the_room_there_is() {
+        for width_mode in [WidthMode::Custom, WidthMode::Content] {
+            let settings = Settings {
+                preferred_layout: LayoutMode::Custom,
+                width_mode,
+                graph_width: 200,
+                ..Settings::default()
+            };
+            let font = crate::flow::tests::font(&settings);
+            let place = |length| {
+                let taskbar = bar(length, 48.0, &[]);
+                resolve(&settings, &taskbar, at(10.0), &font).unwrap()
+            };
+            let wide = place(1000.0);
+            for length in [400.0, 350.0, 320.0] {
+                let found = place(length);
+                assert!(found.position.length < wide.position.length);
+                // Six pixels stay free at both ends.
+                assert!((found.position.length - (length - 12.0)).abs() < 0.01);
+                assert_eq!(found.layout.items.len(), 4);
+                let graph = |place: &Placement| place.layout.items[0].graph.unwrap().width;
+                assert!(graph(&found) < graph(&wide));
+            }
+        }
     }
 
     #[test]

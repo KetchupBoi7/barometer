@@ -378,6 +378,9 @@ impl Details {
             let mut apps: Vec<&App> = self.apps.iter().filter(|app| amount(app) > 0.0).collect();
             apps.sort_by(|a, b| amount(b).total_cmp(&amount(a)));
             apps.truncate(LISTED);
+            if apps.is_empty() {
+                continue; // How busy they are takes two looks.
+            }
             let line = pen.line(Face::Value);
             let title_line = pen.line(Face::Label);
             pen.make_room(title_line + line * apps.len() as f64, tallest);
@@ -476,6 +479,26 @@ mod tests {
         ] {
             assert!(words.contains(expected), "{expected} in {words}");
         }
+    }
+
+    #[test]
+    fn a_list_without_apps_has_no_heading() {
+        let settings = Settings::default();
+        let (state, now) = filled(&settings);
+        let palette = Palette::resolve(&settings, Theme::default());
+        let mut details = state.details(&settings, true, now);
+        let headings = |details: &Details| {
+            let (_, scene) = details.scene(&palette, 1.0, 2000.0, |_, _| (6.0, 15.0));
+            let texts = scene.texts.into_iter().map(|text| text.text);
+            let found: Vec<String> = texts.filter(|t| t.starts_with("Using the")).collect();
+            found.join(", ")
+        };
+        let both = "Using the processor most, Using the most memory";
+        assert_eq!(headings(&details), both);
+        for app in &mut details.apps {
+            app.cpu = 0.0;
+        }
+        assert_eq!(headings(&details), "Using the most memory");
     }
 
     #[test]
