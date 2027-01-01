@@ -426,15 +426,17 @@ impl Window {
         if self.unsaved_since.is_some() || changed == self.saved.1 {
             return;
         }
-        let unreadable = store::mistake(&self.path).is_some();
-        let (config, problems) = store::load(&self.path);
+        // With a slip of the pen in the file, these settings are better than none.
+        let (found, problems) = match store::read_config(&self.path) {
+            Ok((config, problems)) => (Some(config), problems),
+            Err(problem) => (None, vec![problem.to_string()]),
+        };
         self.saved.1 = changed;
         if self.needs_backup || !problems.is_empty() {
             self.needs_backup = !problems.is_empty();
             self.problems = problems;
         }
-        // With a slip of the pen in the file, these settings are better than none.
-        if !unreadable && config != self.saved.0 {
+        if let Some(config) = found.filter(|config| *config != self.saved.0) {
             self.done.push(std::mem::replace(&mut self.saved.0, config));
             self.undone.clear();
             self.config = self.saved.0.clone();

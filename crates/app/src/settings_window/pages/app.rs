@@ -259,8 +259,10 @@ impl Window {
         if let Some(file) = restore {
             // These were the user's own, so whatever they start is known.
             self.pages.app.said = None;
-            let (config, _) = store::load(&file);
-            self.replace(&ctx, config);
+            match store::read_config(&file) {
+                Ok((config, _)) => self.replace(&ctx, config),
+                Err(problem) => self.pages.app.said = Some(failed(&problem.to_string())),
+            }
         }
         if let Some(said) = &self.pages.app.said {
             hint(ui, said.clone());

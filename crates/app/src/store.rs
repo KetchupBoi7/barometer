@@ -1,11 +1,15 @@
 //! The settings file, and the one with places the widget was moved to.
 
+use std::fmt;
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, HANDLE, WAIT_ABANDONED,
+    WAIT_OBJECT_0,
+};
 use windows::Win32::Storage::FileSystem::{
     FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
     FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
@@ -40,24 +44,84 @@ pub fn usual_path() -> PathBuf {
         .join("config.toml")
 }
 
-/// A missing file means defaults. A damaged one keeps whatever is valid, and
-/// the second value says what was wrong.
-pub fn load(path: &Path) -> (Config, Vec<String>) {
-    match std::fs::read_to_string(path) {
-        // Some editors start a file with an invisible marker.
-        Ok(text) => Config::from_toml(text.trim_start_matches('\u{feff}')),
-        Err(error) if error.kind() == ErrorKind::NotFound => Default::default(),
-        Err(error) => (
-            Config::default(),
-            vec![format!("settings file unreadable: {error}")],
-        ),
+/// Why nothing in a settings file can be used.
+#[derive(Debug, PartialEq)]
+pub struct Unreadable {
+    /// Where the mistake is. Without one, it is the file that can't be opened.
+    pub line: Option<usize>,
+    pub reason: String,
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.line {
+            Some(line) => write!(f, "line {line}: {}", self.reason),
+            None => f.write_str(&self.reason),
+        }
     }
 }
 
-/// The line and the kind of a mistake that makes the whole file unreadable.
-pub fn mistake(path: &Path) -> Option<(usize, String)> {
-    let text = std::fs::read_to_string(path).ok()?;
-    settings::mistake(text.trim_start_matches('\u{feff}'))
+impl From<Unreadable> for Error {
+    fn from(problem: Unreadable) -> Self {
+        let problem = format!("settings file unreadable: {problem}");
+        Self::new(ErrorKind::InvalidData, problem)
+    }
+}
+
+/// What a file says, or nothing if it is missing. Virus scanners and backups can
+/// hold it for a moment.
+fn read(path: &Path) -> std::result::Result<Option<String>, Unreadable> {
+    const PATIENCE: Duration = Duration::from_secs(1);
+    let held = [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION].map(|code| Some(code.0 as i32));
+    let started = Instant::now();
+    let bytes = loop {
+        match std::fs::read(path) {
+            Ok(bytes) => break bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if held.contains(&error.raw_os_error()) && started.elapsed() < PATIENCE => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => {
+                return Err(Unreadable {
+                    line: None,
+                    reason: error.to_string(),
+                })
+            }
+        }
+    };
+    match String::from_utf8(bytes) {
+        // Some editors start a file with an invisible marker.
+        Ok(text) => Ok(Some(text.trim_start_matches('\u{feff}').into())),
+        Err(error) => {
+            let good = &error.as_bytes()[..error.utf8_error().valid_up_to()];
+            Err(Unreadable {
+                line: Some(good.iter().filter(|byte| **byte == b'\n').count() + 1),
+                reason: "a character that isn't saved as UTF-8".into(),
+            })
+        }
+    }
+}
+
+/// The settings, and what was wrong with parts of them. A missing file means
+/// defaults. Without an answer nothing may be saved: it would replace settings
+/// that somebody only has to repair.
+pub fn read_config(path: &Path) -> std::result::Result<(Config, Vec<String>), Unreadable> {
+    let Some(text) = read(path)? else {
+        return Ok(Default::default());
+    };
+    match settings::mistake(&text) {
+        Some((line, reason)) => Err(Unreadable {
+            line: Some(line),
+            reason,
+        }),
+        None => Ok(Config::from_toml(&text)),
+    }
+}
+
+/// The same for showing something in any case: defaults if nothing can be used.
+pub fn load(path: &Path) -> (Config, Vec<String>) {
+    read_config(path)
+        .unwrap_or_else(|problem| (Config::default(), vec![Error::from(problem).to_string()]))
 }
 
 /// Tells whenever the file is another one than before, whoever changed it.
@@ -148,12 +212,7 @@ pub fn save(path: &Path, config: &Config) -> Result<()> {
 /// Changes something in the file, whoever wrote it last.
 pub fn change(path: &Path, change: impl FnOnce(&mut Config)) -> Result<()> {
     let _lock = Lock::take();
-    if let Some((line, mistake)) = mistake(path) {
-        // Saving would replace everything in it, because of one wrong letter.
-        let problem = format!("line {line} of the settings file is wrong: {mistake}");
-        return Err(Error::new(ErrorKind::InvalidData, problem));
-    }
-    let (old, problems) = load(path);
+    let (old, problems) = read_config(path)?;
     let mut config = old.clone();
     change(&mut config);
     if config == old {
@@ -236,8 +295,8 @@ fn positions_path(config: &Path) -> PathBuf {
 /// Leaves out places that these settings replaced, also in the file: the old
 /// values could come back later, and the places must not.
 pub fn load_places(path: &Path, config: &Config) -> Places {
-    let text = std::fs::read_to_string(positions_path(path)).unwrap_or_default();
-    let saved = Places::from_toml(&text);
+    let text = read(&positions_path(path)).ok().flatten();
+    let saved = Places::from_toml(&text.unwrap_or_default());
     let mut places = saved.clone();
     places.reconcile(config);
     if places != saved && !saved.is_empty() {
@@ -247,7 +306,10 @@ pub fn load_places(path: &Path, config: &Config) -> Places {
     places
 }
 
+/// While the settings can't be read, these places belong to the defaults, and
+/// must not replace the ones that the user chose.
 pub fn save_places(path: &Path, places: &Places) -> Result<()> {
+    read_config(path)?;
     replace(&positions_path(path), &places.to_toml())
 }
 
@@ -255,15 +317,19 @@ fn notes_path(config: &Path) -> PathBuf {
     config.with_extension("notes.toml")
 }
 
+fn read_notes(config: &Path) -> Result<Notes> {
+    let text = read(&notes_path(config))?;
+    Ok(Notes::from_toml(&text.unwrap_or_default()))
+}
+
 pub fn load_notes(config: &Path) -> Notes {
-    let text = std::fs::read_to_string(notes_path(config)).unwrap_or_default();
-    Notes::from_toml(&text)
+    read_notes(config).unwrap_or_default()
 }
 
 /// Reads them again first, because the settings window changes them too.
 pub fn change_notes(config: &Path, change: impl FnOnce(&mut Notes)) -> Result<()> {
     let _lock = Lock::take();
-    let old = load_notes(config);
+    let old = read_notes(config)?;
     let mut notes = old.clone();
     change(&mut notes);
     if notes == old {
@@ -282,6 +348,8 @@ pub fn back_up(path: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
     use barometer_core::placement::Spot;
     use barometer_core::positions::Dropped;
     use barometer_core::settings::Settings;
@@ -326,21 +394,79 @@ mod tests {
         let folder = folder("typo");
         let path = folder.join("config.toml");
         std::fs::create_dir_all(&folder).unwrap();
-        let typo = "width = 500\nfontFamily = \"Arial";
-        std::fs::write(&path, typo).unwrap();
-        assert_eq!(mistake(&path).unwrap().0, 2);
-        let problem = change(&path, |config| config.base.font_size = 14).unwrap_err();
-        assert!(problem.to_string().contains("line 2"), "{problem}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), typo);
+        // The places of the widgets belong to the settings.
+        std::fs::write(&path, "leftOffset = 50").unwrap();
+        let settings = load(&path).0.base;
+        let mut places = Places::default();
+        let main = places.of_mut("");
+        main.record(&settings, &settings, "a", Dropped::Share(0.5));
+        save_places(&path, &places).unwrap();
+
+        // The second one is what older editors write.
+        for typo in [
+            &b"width = 500\nfontFamily = \"Arial"[..],
+            b"width = 500\nlabel = \"Gr\xf6\xdfe\"",
+        ] {
+            std::fs::write(&path, typo).unwrap();
+            assert_eq!(read_config(&path).unwrap_err().line, Some(2));
+            let problem = change(&path, |config| config.base.font_size = 14).unwrap_err();
+            assert!(problem.to_string().contains("line 2"), "{problem}");
+            let (shown, problems) = load(&path);
+            assert_eq!((&shown, problems.len()), (&Config::default(), 1));
+            load_places(&path, &shown);
+            assert!(save_places(&path, &Places::default()).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), typo);
+        }
+        std::fs::write(&path, "leftOffset = 50").unwrap();
+        assert_eq!(load_places(&path, &load(&path).0), places);
 
         // Something unknown only costs itself, and stays in the copy.
         std::fs::write(&path, "width = 500\nmystery = 1").unwrap();
-        assert_eq!(mistake(&path), None);
+        assert_eq!(read_config(&path).unwrap().1.len(), 1);
         change(&path, |config| config.base.font_size = 14).unwrap();
         let settings = load(&path).0.base;
         assert_eq!((settings.width, settings.font_size), (500, 14));
         let copy = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
         assert!(copy.contains("mystery"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn waits_for_a_file_that_somebody_holds() {
+        let folder = folder("held");
+        let path = folder.join("config.toml");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&path, "width = 500").unwrap();
+        change_notes(&path, |notes| notes.welcomed = true).unwrap();
+        let hold = |path: &Path| {
+            let alone = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path);
+            alone.unwrap()
+        };
+        let held = hold(&path);
+        let soon = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        assert_eq!(load(&path).0.base.width, 500);
+        soon.join().unwrap();
+
+        // Too long: nothing is better than saving the defaults.
+        let held = [hold(&path), hold(&notes_path(&path))];
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let problem = change(&path, |config| config.base.font_size = 14);
+                assert!(problem.is_err());
+            });
+            scope
+                .spawn(|| assert!(change_notes(&path, |notes| notes.synced = "a".into()).is_err()));
+        });
+        drop(held);
+        let settings = load(&path).0.base;
+        assert_eq!((settings.width, settings.font_size), (500, 11));
+        assert!(load_notes(&path).welcomed);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

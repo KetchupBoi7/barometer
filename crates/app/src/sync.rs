@@ -64,9 +64,19 @@ fn read(folder: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// The settings of this PC. While there is a mistake in them, the other PCs must
+/// not get the defaults in their place.
+fn own_settings(config: &Path) -> Result<Config, String> {
+    let (own, _) = store::read_config(config)
+        .map_err(|problem| format!("{}: {problem}", tr("The settings file can't be read")))?;
+    Ok(own)
+}
+
 /// Whether the folder already has other settings than this PC.
 pub fn differs(config: &Path, folder: &str) -> bool {
-    let own = store::load(config).0;
+    let Ok(own) = own_settings(config) else {
+        return false;
+    };
     match read(folder) {
         Ok(Some(text)) => {
             take(&own, &text).is_some_and(|shared| shared_part(&shared) != shared_part(&own))
@@ -78,12 +88,12 @@ pub fn differs(config: &Path, folder: &str) -> bool {
 /// Uses a folder from now on. With `mine`, its file gets the settings of this
 /// PC, and otherwise the other way round.
 pub fn join(config: &Path, folder: &str, mine: bool) -> Result<Outcome, String> {
-    let own = fingerprint(&shared_part(&store::load(config).0));
+    let own = own_settings(config)?;
     let agreed = match read(folder)? {
         // As if only the other side had changed since the last time.
-        Some(_) if !mine => own,
+        Some(_) if !mine => fingerprint(&shared_part(&own)),
         Some(text) => {
-            let shared = take(&store::load(config).0, &text);
+            let shared = take(&own, &text);
             shared.map_or_else(String::new, |s| fingerprint(&shared_part(&s)))
         }
         None => String::new(),
@@ -111,7 +121,7 @@ pub fn step(config: &Path, accepted: bool) -> Result<Outcome, String> {
         return Ok(Outcome::Off);
     }
     let shared_text = read(&notes.sync_folder)?;
-    let own = store::load(config).0;
+    let own = own_settings(config)?;
     let own_part = shared_part(&own);
     let own_print = fingerprint(&own_part);
     let shared = match shared_text {
@@ -169,7 +179,9 @@ pub fn step(config: &Path, accepted: bool) -> Result<Outcome, String> {
 /// The programs that wait for the user's word, if any.
 pub fn new_programs(config: &Path) -> Vec<String> {
     let notes = store::load_notes(config);
-    let own = store::load(config).0;
+    let Ok(own) = own_settings(config) else {
+        return Vec::new();
+    };
     let shared = match read(&notes.sync_folder) {
         Ok(Some(text)) if !notes.sync_folder.is_empty() => take(&own, &text),
         _ => None,
@@ -289,6 +301,28 @@ mod tests {
         assert_eq!(step(&two, true), Ok(Outcome::Taken));
         assert!(new_programs(&two).is_empty());
         assert_eq!(store::load(&two).0.commands(), ["new.exe"]);
+    }
+
+    #[test]
+    fn a_typo_stays_on_its_own_pc() {
+        let folder = Folder::new("typo");
+        let (one, two) = (folder.pc("one"), folder.pc("two"));
+        set_font(&one, 15);
+        set_font(&two, 15);
+        join(&one, &folder.shared(), true).unwrap();
+        join(&two, &folder.shared(), false).unwrap();
+        let good = std::fs::read_to_string(&one).unwrap();
+        std::fs::write(&one, format!("{good}width = \"400")).unwrap();
+        for mine in [true, false] {
+            assert!(join(&one, &folder.shared(), mine).is_err());
+        }
+        assert!(step(&one, false).is_err());
+        assert!(!differs(&one, &folder.shared()));
+        assert!(new_programs(&one).is_empty());
+        assert_eq!(step(&two, false), Ok(Outcome::Same));
+        assert_eq!(font(&two), 15);
+        std::fs::write(&one, good).unwrap();
+        assert_eq!(step(&one, false), Ok(Outcome::Same));
     }
 
     #[test]

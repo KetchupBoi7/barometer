@@ -462,7 +462,7 @@ pub fn run(path: PathBuf) -> Result<()> {
         crate::watcher::start(path.clone(), tray.link());
         crate::sync::start(path.clone(), tray.link());
         store::follow(&path, move || notify.post(RELOAD));
-        if store::mistake(&path).is_some() {
+        if store::read_config(&path).is_err() {
             notify.post(RELOAD); // Which tells about it.
         }
         let mut widget = Widget {
@@ -727,15 +727,17 @@ impl Widget {
                 let (path, sender) = (self.path.clone(), self.loaded.0.clone());
                 let (notify, tray) = (Notify(self.control.0 as isize), self.tray.clone());
                 std::thread::spawn(move || {
-                    if let Some((line, mistake)) = store::mistake(&path) {
+                    if let Err(problem) = store::read_config(&path) {
                         // Somebody edits it by hand. Better the old settings
                         // than none.
-                        note!("settings: line {line}: {mistake}");
-                        let values = [line.to_string(), mistake];
+                        note!("settings: {problem}");
                         let text = tr("Nothing changes until line {} is right: {}");
                         tray.notify(Message {
                             title: tr("The settings file can't be read").into(),
-                            text: fill(text, &values.each_ref().map(String::as_str)),
+                            text: match problem.line {
+                                Some(line) => fill(text, &[&line.to_string(), &problem.reason]),
+                                None => problem.reason,
+                            },
                             opens: Some("app"),
                         });
                         return;

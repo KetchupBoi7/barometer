@@ -188,8 +188,9 @@ pub fn run(options: &Options) -> Result<Option<String>, String> {
             Ok(None)
         }
         Command::Export(file) => {
-            let settings = store::load(config).0.to_toml();
-            std::fs::write(file, settings).map_err(|error| error.to_string())?;
+            let (settings, _) =
+                store::read_config(config).map_err(|problem| problem.to_string())?;
+            std::fs::write(file, settings.to_toml()).map_err(|error| error.to_string())?;
             Ok(None)
         }
         Command::Import(file) => import(config, file, options.allow_commands).map(Some),
