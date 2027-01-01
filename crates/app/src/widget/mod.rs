@@ -861,6 +861,11 @@ impl Widget {
         self.config = loaded.config;
         journal::keep(&self.path, self.config.base.keep_log);
         lang::choose(voice::language(self.config.base.language));
+        self.take_effect()
+    }
+
+    /// Goes by the settings and places that it has now.
+    fn take_effect(&mut self) -> Result<()> {
         self.recompute()?;
         // The places can be all that changed.
         self.arrange()?;
@@ -963,7 +968,8 @@ impl Widget {
     fn adjust_views(&mut self) {
         for index in 0..self.views.len() {
             let view = &self.views[index];
-            let settings = self.settings_for(&view.name, view.ground.monitor());
+            let mut settings = self.settings_for(&view.name, view.ground.monitor());
+            self.mouse.keep_width(view.window, &mut settings);
             let view = &mut self.views[index];
             if view.settings != settings {
                 view.change(settings);

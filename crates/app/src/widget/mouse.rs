@@ -11,10 +11,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use barometer_core::action::Action;
+use barometer_core::config::Config;
 use barometer_core::flow::ItemCells;
 use barometer_core::placement::{Interval, SNAP};
 use barometer_core::positions::Floating;
-use barometer_core::settings::{Background, Scroll, WidthMode};
+use barometer_core::settings::{Background, Scroll, Settings, WidthMode};
 
 use super::mover::{dropped, floating_place, share_down};
 use super::{with_widget, Ground, Notify, Widget, CLICK, HOVER, RELOAD};
@@ -92,8 +93,8 @@ struct Stretch {
     length: f64,
     /// Where it starts now.
     new_start: f64,
-    /// Something changed.
-    moved: bool,
+    /// The setting for the width that it has now, once something changed.
+    width: Option<i32>,
 }
 
 /// A floating widget follows the pointer.
@@ -109,6 +110,17 @@ impl Mouse {
     pub fn stretched(&self, window: HWND) -> Option<f64> {
         let stretch = self.stretching.as_ref()?;
         (stretch.window == window.0 as isize).then_some(stretch.new_start)
+    }
+
+    /// The width that it has been pulled to counts more than the saved one.
+    /// Otherwise it would jump back with the next readings.
+    pub fn keep_width(&self, window: HWND, settings: &mut Settings) {
+        let stretch = self.stretching.as_ref();
+        let stretch = stretch.filter(|stretch| stretch.window == window.0 as isize);
+        if let Some(width) = stretch.and_then(|stretch| stretch.width) {
+            settings.width_mode = WidthMode::Custom;
+            settings.width = width;
+        }
     }
 
     /// Where a widget is while it follows the pointer.
@@ -256,10 +268,11 @@ impl Widget {
 
     fn pointer_moved(&mut self, index: usize, point: POINT) -> Result<()> {
         let window = self.views[index].window;
-        if self.mouse.stretching.is_some() {
+        // The widget that was held can be gone, for example with Explorer.
+        if self.mouse.stretched(window).is_some() {
             return self.pull_edge(index, point);
         }
-        if self.mouse.carrying.is_some() {
+        if self.mouse.carried(window).is_some() {
             return self.carry(index, point);
         }
         if let Some(press) = self.mouse.pressed {
@@ -463,7 +476,7 @@ impl Widget {
         let Some(index) = self.view_at(window.0 as isize) else {
             return IDC_ARROW;
         };
-        if self.mouse.stretching.is_some() || self.edge_at(index, point).is_some() {
+        if self.mouse.stretched(window).is_some() || self.edge_at(index, point).is_some() {
             IDC_SIZEWE
         } else if self.button_at(index, point).is_some() {
             IDC_HAND
@@ -539,7 +552,7 @@ impl Widget {
             start: span.start,
             length: span.end - span.start,
             new_start: span.start,
-            moved: false,
+            width: None,
         });
         unsafe { SetCapture(view.window) };
     }
@@ -549,10 +562,9 @@ impl Widget {
         let Some(stretch) = &mut self.mouse.stretching else {
             return Ok(());
         };
-        if point.x == stretch.at.x && !stretch.moved {
+        if point.x == stretch.at.x && stretch.width.is_none() {
             return Ok(());
         }
-        stretch.moved = true;
         let by = f64::from(point.x - stretch.at.x) / scale;
         let wanted = match stretch.edge {
             Edge::Left => stretch.length - by,
@@ -579,6 +591,9 @@ impl Widget {
             }
             width -= much;
         }
+        if let Some(stretch) = &mut self.mouse.stretching {
+            stretch.width = Some(self.views[index].settings.width);
+        }
         self.draw(index, Instant::now())
     }
 
@@ -587,11 +602,10 @@ impl Widget {
         let Some(stretch) = self.mouse.stretching.take() else {
             return Ok(());
         };
-        let Some(index) = self.view_at(stretch.window).filter(|_| stretch.moved) else {
+        let Some((index, width)) = self.view_at(stretch.window).zip(stretch.width) else {
             return Ok(());
         };
         let view = &self.views[index];
-        let width = view.settings.width;
         log!("pulled to {width}");
         let monitor = view.ground.monitor().clone();
         let name = view.name.clone();
@@ -612,22 +626,62 @@ impl Widget {
             }
         }
         let scope = self.scope_of(&name, &monitor.path, &["widthMode", "width"]);
+        let keep = move |config: &mut Config| {
+            let mut settings = config.settings(std::slice::from_ref(&scope), None);
+            settings.width_mode = WidthMode::Custom;
+            settings.width = width;
+            config.store(&scope, &settings);
+        };
+        // At once, so that it doesn't jump back until the file is read again.
+        keep(&mut self.config);
         let (path, places) = (self.path.clone(), self.places.clone());
         let notify = Notify(self.control.0 as isize);
         // The disk could be slow, and this thread must not wait.
         std::thread::spawn(move || {
-            let saved = store::change(&path, |config| {
-                let mut settings = config.settings(std::slice::from_ref(&scope), None);
-                settings.width_mode = WidthMode::Custom;
-                settings.width = width;
-                config.store(&scope, &settings);
-            })
-            .and_then(|()| store::save_places(&path, &places));
+            let saved =
+                store::change(&path, keep).and_then(|()| store::save_places(&path, &places));
             if let Err(error) = saved {
                 note!("the new width could not be saved: {error}");
             }
             notify.post(RELOAD);
         });
-        Ok(())
+        self.take_effect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pulled_widget_keeps_its_width() {
+        let window = |number: isize| HWND(number as *mut _);
+        let pulled = |width| Mouse {
+            stretching: Some(Stretch {
+                window: 1,
+                edge: Edge::Right,
+                at: POINT::default(),
+                start: 10.0,
+                length: 80.0,
+                new_start: 10.0,
+                width,
+            }),
+            ..Mouse::default()
+        };
+        let saved = Settings {
+            width_mode: WidthMode::Content,
+            width: 80,
+            ..Settings::default()
+        };
+        let kept = |mouse: &Mouse, number| {
+            let mut settings = saved.clone();
+            mouse.keep_width(window(number), &mut settings);
+            (settings.width_mode, settings.width)
+        };
+        assert_eq!(kept(&pulled(Some(110)), 1), (WidthMode::Custom, 110));
+        // The others keep theirs, and so does one that was only touched.
+        assert_eq!(kept(&pulled(Some(110)), 2), (WidthMode::Content, 80));
+        assert_eq!(kept(&pulled(None), 1), (WidthMode::Content, 80));
+        assert_eq!(kept(&Mouse::default(), 1), (WidthMode::Content, 80));
     }
 }
