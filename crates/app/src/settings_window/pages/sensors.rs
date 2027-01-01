@@ -445,6 +445,6 @@ fn advanced(ui: &mut Ui, s: &mut Settings) {
         "For items that show what a command of yours writes.",
         &mut s.script_seconds,
         limits::SCRIPT_SECONDS,
-        " s",
+        tr(" s"),
     );
 }

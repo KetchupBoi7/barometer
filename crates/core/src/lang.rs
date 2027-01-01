@@ -56,7 +56,7 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
         let lines = include_str!("uk.txt").lines();
         let mut table = HashMap::new();
         let mut english = None;
-        for line in lines.filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        for line in lines.filter(|line| !line.is_empty() && !line.starts_with("# ")) {
             match english.take() {
                 None => english = Some(line),
                 Some(key) => {
@@ -116,7 +116,13 @@ pub fn fill(template: &str, values: &[&str]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::action::Action;
+    use crate::item::{ready_made_views, Look};
+    use crate::reading::Reading;
+    use crate::themes;
 
     #[test]
     fn follows_windows_unless_told_otherwise() {
@@ -144,6 +150,68 @@ mod tests {
                 "{english}"
             );
             assert!(!is_ascii_words(other) || english == other, "{other}");
+        }
+    }
+
+    #[test]
+    fn every_text_has_a_translation() {
+        let mut texts: Vec<String> = Vec::new();
+        for reading in Reading::ALL {
+            texts.extend([reading.about().title, reading.about().group.title()].map(str::to_owned));
+        }
+        texts.extend(Action::choices().map(|(_, title)| title.to_owned()));
+        texts.extend(Look::ALL.iter().map(|(_, title)| (*title).to_owned()));
+        texts.extend(themes::ALL.iter().map(|theme| theme.name.to_owned()));
+        texts.extend(ready_made_views().into_iter().map(|view| view.name));
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut folders = vec![crates.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|ending| ending == "rs") {
+                    let source = std::fs::read_to_string(path).unwrap();
+                    let program = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
+                    // Where a text is translated, and reasons that are later.
+                    for before in ["tr(", "Idle(", "NoHardware(", "NotAllowed(", "NotSet("] {
+                        let calls = program.split(before).skip(1);
+                        texts.extend(calls.filter_map(|after| literal(after.trim_start())));
+                    }
+                }
+            }
+        }
+        assert!(texts.len() > 400, "only {} texts", texts.len());
+        texts.retain(|text| {
+            let has_words = text.bytes().any(|byte| byte.is_ascii_lowercase());
+            has_words && !table().contains_key(text.as_str())
+        });
+        assert!(texts.is_empty(), "not in uk.txt: {texts:#?}");
+    }
+
+    /// The string that some source code begins with.
+    fn literal(source: &str) -> Option<String> {
+        let mut rest = source.strip_prefix('"')?.chars();
+        let mut text = String::new();
+        loop {
+            match rest.next()? {
+                '"' => return Some(text),
+                '\\' => match rest.next()? {
+                    'n' => text.push('\n'),
+                    'u' => {
+                        let code: String = rest.by_ref().take_while(|c| *c != '}').collect();
+                        let code = u32::from_str_radix(code.trim_start_matches('{'), 16).ok()?;
+                        text.push(char::from_u32(code)?);
+                    }
+                    // The text goes on in the next line of the source.
+                    '\n' => {
+                        let line = rest.as_str().trim_start();
+                        rest = line.chars();
+                    }
+                    other => text.push(other),
+                },
+                other => text.push(other),
+            }
         }
     }
 

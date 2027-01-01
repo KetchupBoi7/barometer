@@ -87,10 +87,13 @@ impl Widget {
         match action {
             Action::Nothing => {}
             Action::Details => {
+                let clicked = index.is_some();
                 let index = index.unwrap_or(0);
                 if self.mouse.details.take().is_some() {
                     self.panel.hide();
                     self.tell_worker();
+                } else if clicked && std::mem::take(&mut self.mouse.closes) {
+                    // This click has closed it already.
                 } else if index < self.views.len() {
                     self.mouse.resting = None;
                     self.mouse.details = Some(self.views[index].window.0 as isize);

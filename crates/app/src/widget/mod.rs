@@ -681,7 +681,8 @@ impl Widget {
                 }
             }
             PANEL_CLOSED => {
-                self.mouse.details = None;
+                let closed = self.mouse.details.take();
+                self.mouse.closed = closed.map(|window| (window, Instant::now()));
                 self.tell_worker();
             }
             SCREEN => {

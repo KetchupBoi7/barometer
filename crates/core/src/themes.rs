@@ -30,7 +30,7 @@ pub const ALL: [Theme; 9] = [
         look: "colorBy = \"heat\"\ngraphStyle = \"area\"\npulse = true",
     },
     Theme {
-        name: "Card",
+        name: "Rounded card",
         look: "background = \"card\"\nborder = true\ndividers = true\ncornerRadius = 8",
     },
     Theme {

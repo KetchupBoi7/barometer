@@ -670,11 +670,11 @@ fn take_pictures() {
         Language::English
     };
     let code = language.code();
-    lang::choose(language);
     std::fs::create_dir_all(&folder).unwrap();
     let mut screen = Screen::new("pictures", size, &settings);
     screen.window.config.base.language = language;
     screen.window.reselect();
+    lang::choose(language);
     screen
         .ctx
         .set_theme(if light { Theme::Light } else { Theme::Dark });

@@ -131,7 +131,7 @@ impl Window {
                     "How far back the graphs go.",
                     &mut s.history_seconds,
                     limits::HISTORY_SECONDS,
-                    " s",
+                    tr(" s"),
                 );
             }
             if interval {
@@ -141,7 +141,7 @@ impl Window {
                     "From 1 to 10 seconds. Longer ones save a little power.",
                     &mut s.update_interval,
                     limits::UPDATE_INTERVAL,
-                    " s",
+                    tr(" s"),
                 );
             }
             choice(
@@ -248,7 +248,7 @@ impl Window {
                 "Seconds after the last scroll. 0 stays where you left it.",
                 &mut s.view_reset,
                 limits::VIEW_RESET,
-                " s",
+                tr(" s"),
             );
         });
         if s.scroll != Scroll::Views {

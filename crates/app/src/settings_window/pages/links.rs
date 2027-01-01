@@ -206,7 +206,7 @@ impl Window {
             .to_string();
             let details = format!(
                 "{}\n{link}",
-                tr("There, add the item \u{201C}Another PC\u{201D} and paste this link.")
+                tr("There, add the item \u{201C}A reading of another PC\u{201D} and paste this link.")
             );
             copy(ui, "barometer on another PC", details, &link);
             let title = "Reading for the other PC";

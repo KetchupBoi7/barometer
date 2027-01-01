@@ -1,7 +1,7 @@
 //! What the mouse does on a widget: resting, clicking, scrolling, and pulling
 //! its edges.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -30,6 +30,9 @@ const EDGE: f64 = 5.0;
 const REST: u32 = 450;
 /// How much louder or quieter one step of the wheel is, in percent.
 const LOUDER: f32 = 2.0;
+/// A click can take the keyboard from the big panel, which closes it. If that
+/// was this short ago, the click was meant to close it.
+const JUST_NOW: Duration = Duration::from_millis(300);
 /// Narrower than this nobody could grab it any more.
 const NARROWEST: f64 = 24.0;
 
@@ -46,6 +49,10 @@ pub struct Mouse {
     carrying: Option<Carry>,
     /// The widget that the big panel belongs to.
     pub details: Option<isize>,
+    /// The widget whose big panel the user has closed last, and when.
+    pub closed: Option<(isize, Instant)>,
+    /// The big panel was open when the button went down.
+    pub closes: bool,
     /// The widget that shows the small one.
     pub resting: Option<isize>,
 }
@@ -173,6 +180,10 @@ impl Widget {
             Input::Leave => self.pointer_left(index),
             Input::Press(point) => {
                 self.rest_no_more();
+                self.mouse.closes = self.mouse.details == Some(window)
+                    || self.mouse.closed.is_some_and(|(closed, when)| {
+                        closed == window && when.elapsed() < JUST_NOW
+                    });
                 if let Some(edge) = self.edge_at(index, point) {
                     self.grab_edge(index, edge, point);
                     return Ok(());

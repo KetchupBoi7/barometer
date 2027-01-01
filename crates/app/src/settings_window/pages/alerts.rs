@@ -150,7 +150,7 @@ fn unit(reading: Reading) -> (&'static str, i32) {
         Kind::Fan => (" RPM", 20_000),
         Kind::Frames => (" FPS", 1_000),
         Kind::Delay => (" ms", 10_000),
-        Kind::Duration => (" min", 100_000),
+        Kind::Duration => (tr(" min"), 100_000),
         Kind::Flag | Kind::Text | Kind::Other | Kind::Extra => ("", 1_000_000),
     }
 }
@@ -185,7 +185,7 @@ fn condition(ui: &mut Ui, rule: &mut Rule, lists: &Lists, files: &mut Files) {
         "Short peaks are normal, so give it some time.",
         &mut rule.seconds,
         0..=3600,
-        " s",
+        tr(" s"),
     );
 }
 
@@ -314,7 +314,7 @@ fn quiet(ui: &mut Ui, s: &mut Settings) {
             "Snoozing is in the menu of the widget and of the icon beside the clock.",
             &mut s.snooze_minutes,
             limits::SNOOZE,
-            " min",
+            tr(" min"),
         );
     });
 }

@@ -1,15 +1,1869 @@
 # Ukrainian. Each English text is followed by its translation on the next line.
-on
-увімк.
-off
-вимк.
-Processor
-Процесор
-Graphics card
-Відеокарта
-Memory
-Пам’ять
+ min
+ хв
+ s
+ с
+#RRGGBB or #AARRGGBB.
+#RRGGBB або #AARRGGBB.
+#RRGGBB or #AARRGGBB. Empty suits the taskbar.
+#RRGGBB або #AARRGGBB. Порожнє пасує до панелі завдань.
+#RRGGBB or #AARRGGBB. Empty uses the taskbar's color.
+#RRGGBB або #AARRGGBB. Порожнє бере колір панелі завдань.
+0 makes them square.
+0 робить їх прямими.
+1 setting differs.
+Відмінних налаштувань: 1.
+a command
+команду
+A dark taskbar
+Темна панель завдань
+A file
+Файл
+A free program for many brands.
+Безкоштовна програма для багатьох марок.
+A light taskbar
+Світла панель завдань
+A line of text with everything on this page, for a friend or another PC.
+Рядок тексту з усім, що є на цій сторінці, для друга чи іншого ПК.
+A notification with average and highest temperatures, after 5 minutes or more.
+Сповіщення із середніми та найвищими температурами, якщо гра тривала від 5 хвилин.
+A number
+Число
+A page with every reading and its graph, for this PC only. Other programs can get them from there too.
+Сторінка з усіма показниками та їхніми графіками, лише для цього ПК. Інші програми теж можуть брати їх звідти.
+A part of the combination is missing
+Бракує частини сполучення
+A profile changes some settings for a while. The first one on the list that fits is used. You can also choose one in the widget's menu.
+Профіль на певний час змінює деякі налаштування. Діє перший у списку, який підходить. Профіль можна вибрати й у меню віджета.
+A program, a file or a web address. Text after a program is passed on to it.
+Програма, файл або вебадреса. Текст після програми передається їй.
+A reading of another PC
+Показник іншого ПК
+A see-through taskbar
+Прозора панель завдань
+a sensor
+датчик
+A smaller one beside it, such as the temperature.
+Менший поруч, наприклад температура.
+A thin dark or light edge around the text, for see-through taskbars.
+Тонкий темний або світлий край навколо тексту, для прозорих панелей завдань.
+A thin line around the widget.
+Тонка лінія навколо віджета.
+A tiny graph
+Маленький графік
+A web address or IP address to send a tiny question to. This goes online.
+Вебадреса або IP-адреса, якій надсилати маленький запит. Для цього потрібен інтернет.
+A window of its own that can be anywhere, also over a game. Some games with anti-cheat may not like that.
+Окреме вікно, яке може бути будь-де, навіть поверх гри. Деяким іграм з античитом це може не сподобатися.
+About
+Про програму
+Above
+Вище
+Add
+Додати
+Add a browser source with this address. Its background is see-through.
+Додайте джерело «Браузер» із цією адресою. Його тло прозоре.
+Add a profile
+Додати профіль
+Add a view
+Додати подання
+Add an alert
+Додати оповіщення
+Add an item
+Додати елемент
+Added to the width of the clock and tray icons. Below zero makes it narrower.
+Додається до ширини годинника й піктограм. Число менше нуля робить віджет вужчим.
+Address
+Адреса
+Address for your phone
+Адреса для телефона
+Address to ping
+Адреса для пінгу
+Adds a copy after it.
+Додає копію після нього.
+Adds the widget to every taskbar. Each can have its own place and settings.
+Додає віджет на кожну панель завдань. Кожен може мати своє місце й налаштування.
+Advanced
+Додатково
+After resting on the widget for a moment.
+Якщо трохи затримати вказівник на віджеті.
+After the app buttons
+Після кнопок програм
+AI chip
+ШІ-чип
+AI chip (NPU) use
+Навантаження ШІ-чипа (NPU)
+Alert: {}.
+Оповіщення: {}.
+Alerts
+Оповіщення
+All monitors
+Усі монітори
+All of them
+Усі
+All readings
+Усі показники
+All settings
+Усі налаштування
+All versions on GitHub
+Усі версії на GitHub
+All zones
+Усі зони
+Also do this
+Зробити ще й це
+Also for phones and other PCs
+Також для телефонів та інших ПК
+Also says when barometer crashed.
+Також записує збої barometer.
+Also underlines warnings and frames critical numbers, so it isn't only the color.
+Ще й підкреслює попередження та обводить критичні числа, щоб не покладатися лише на колір.
+Always on top
+Завжди згори
+Always the same
+Завжди однаковий
+Amber
+Бурштин
+an address to ping
+адресу для пінгу
+An older version ignores settings that it doesn't know, so save a copy of yours first on the App page.
+Старіша версія ігнорує налаштування, яких не знає, тож спершу збережіть копію своїх на сторінці «Програма».
+Another alert
+Ще одне оповіщення
+Another item
+Ще один елемент
+Another one like this
+Ще один такий самий
+Another profile
+Ще один профіль
+Another program uses this one, or another of these does.
+Це сполучення вже використовує інша програма або інше з цих налаштувань.
+Another tool installed barometer, so it has to update it too: {}
+barometer встановлено іншим засобом, тож він має й оновлювати його: {}
+Another view
+Ще одне подання
+Another widget
+Ще один віджет
+Any reading, a button, or the running cat.
+Будь-який показник, кнопка або кіт, що біжить.
+Any sensor of another program
+Будь-який датчик іншої програми
+Any WAV file can be used.
+Підійде будь-який файл WAV.
+App
+Програма
+App using the most memory
+Програма, що займає найбільше пам’яті
+App using the processor most
+Програма, що найбільше навантажує процесор
+Appearance
+Вигляд
+Application ID
+Ідентифікатор програми
+Apps
+Програми
+Asking GitHub.
+Триває запит до GitHub.
+Asks GitHub once a day and tells you with a notification. Nothing about you or your PC is sent.
+Раз на день запитує GitHub і показує сповіщення. Нічого про вас чи ваш ПК не надсилається.
+Asks GitHub once a day and tells you with a notification. Without it, barometer never goes online by itself.
+Раз на день запитує GitHub і показує сповіщення. Без цього barometer сам ніколи не виходить в інтернет.
+asleep
+спить
+At 0 it can't be seen.
+За 0 його не видно.
+At a click on it.
+Після клацання на ній.
+At a fixed distance
+На сталій відстані
+At some hours
+У певні години
+At the left
+Ліворуч
+At the next start
+Під час наступного запуску
+Automatic
+Автоматично
+Automatic asks the programs below that run, and then Windows.
+Автоматично опитуються запущені програми з переліку нижче, а потім Windows.
+Automatic checks
+Автоматична перевірка
+Automatic picks the one with the most memory of its own.
+Автоматично вибирається та, що має найбільше власної пам’яті.
+Automatic tries Shared Memory first, then the Gadget Registry.
+Автоматично: спершу Shared Memory, потім Gadget Registry.
+Automatic uses shared memory for integrated graphics and dedicated VRAM for a separate card.
+Автоматично: спільна пам’ять для вбудованої графіки, виділена для окремої відеокарти.
+Autumn
+Осінь
+Average
+Середнє
+Back to the first view
+Повернення до першого подання
+Background
+Тло
+Background color
+Колір тла
+Background of the preview
+Тло попереднього перегляду
+Background opacity
+Непрозорість тла
+Balanced
+Збалансований
+barometer
+barometer
+barometer began as a port of the Windhawk mod Taskbar System Info by Yevhenii Starychenko.
+barometer почався як порт мода Taskbar System Info для Windhawk, який створює Yevhenii Starychenko.
+barometer is now version {}
+barometer оновлено до версії {}
+barometer is removed.
+barometer видалено.
+barometer is removed. You can delete its file now.
+barometer видалено. Тепер можна видалити його файл.
+barometer isn't running, so it doesn't answer.
+barometer не запущено, тому він не відповідає.
+barometer itself
+Сам barometer
+barometer itself: {} of the processor, {} of memory
+Сам barometer: {} процесора, {} пам’яті
+barometer keeps the settings of the last days with a change.
+barometer зберігає налаштування останніх днів, коли щось змінювалося.
+barometer on another PC
+barometer на іншому ПК
+barometer only goes online for this when you ask it to.
+Для цього barometer виходить в інтернет, лише коли ви попросите.
+barometer shows what your PC is doing on the taskbar. Choose how it should look. All of this can be changed later.
+barometer показує на панелі завдань, що робить ваш ПК. Виберіть, як він має виглядати. Усе це можна змінити пізніше.
+barometer {} is here
+Вийшов barometer {}
+barometer's logo
+Логотип barometer
+barometer: hidden
+barometer: сховано
+barometer: no readings
+barometer: немає показників
+barometer: no room, so the widget is hidden
+barometer: немає місця, тож віджет сховано
+Batteries
+Батареї
+battery
+батареї
+Battery charge
+Заряд батареї
+Battery health
+Стан батареї
+Battery power
+Потужність батареї
+Battery time left
+Залишок часу батареї
+Before the first reading and after the last.
+Перед першим показником і після останнього.
+Before the Start button
+Перед кнопкою «Пуск»
+Behind the whole widget.
+Позаду всього віджета.
+Below
+Нижче
+Beside the notification area
+Біля області сповіщень
+Beta versions
+Бета-версії
+Between the readings that are next to each other.
+Між показниками, що стоять поруч.
+Bits per second (Mbps)
+Біти за секунду (Mbps)
+Bluetooth devices and controllers that tell Windows their battery level.
+Пристрої Bluetooth і геймпади, які повідомляють Windows рівень заряду.
+Blur what is behind it
+Розмивати те, що позаду
+Bold text
+Жирний текст
+Border
+Рамка
+Browse
+Огляд
+Button
+Кнопка
+Buttons on the widget itself are items: choose your own layout under What to show and add one.
+Кнопки на самому віджеті теж є елементами: виберіть власний макет на сторінці «Що показувати» й додайте кнопку.
+By heat
+За нагрівом
+By heat, they go from blue to red as the number rises.
+За нагрівом вони змінюються від синього до червоного, коли число зростає.
+Bytes count in steps of 1024, bits in steps of 1000.
+Байти рахуються кроками по 1024, біти по 1000.
+Bytes per second (MB/s)
+Байти за секунду (MB/s)
+camera
+камери
+Camera in use
+Камера використовується
+Cancel
+Скасувати
+Cat that runs faster with processor use
+Кіт, що біжить швидше, коли процесор зайнятий
+Celsius (°C)
+Цельсій (°C)
+Change
+Змінити
+Change a setting
+Змінити налаштування
+Changes the look by itself, such as for the holidays in December. What you change on this page comes back between them.
+Змінює вигляд сам, наприклад на свята в грудні. Між ними повертається те, що ви змінили на цій сторінці.
+Changes the volume
+Змінює гучність
+charging
+заряджається
+Check again
+Перевірити знову
+Check for updates
+Перевірити оновлення
+Check the name on the Sensors page, or choose the sensor from the list there.
+Перевірте назву на сторінці «Датчики» або виберіть датчик зі списку там.
+Choose a day
+Вибрати день
+Choose a file
+Вибрати файл
+Choose a folder
+Вибрати папку
+Choose a smaller layout or another taskbar, or free some space.
+Виберіть менший макет чи іншу панель завдань або звільніть місце.
+Choose one
+Вибрати
+Choose one that OneDrive, Dropbox or a network keeps the same on all of them. Whoever can write there can change your settings. Graphics cards, monitors and the web page stay as they are on each PC.
+Виберіть папку, яку OneDrive, Dropbox або мережа підтримує однаковою на всіх ПК. Хто може писати в неї, той може змінювати ваші налаштування. Відеокарти, монітори та вебсторінка на кожному ПК лишаються своїми.
+Click it for this window, or use the right mouse button for the menu.
+Клацніть її, щоб відкрити це вікно, або правою кнопкою, щоб відкрити меню.
+Click it with the right mouse button and choose Move.
+Клацніть його правою кнопкою й виберіть «Перемістити віджет».
+Click one to add it to your own layout.
+Клацніть датчик, щоб додати його до власного макета.
+Click the widget for details, scroll over it for more readings, and use the right mouse button for its menu.
+Клацніть віджет, щоб побачити подробиці, прокрутіть над ним коліщатко, щоб побачити інші показники, а правою кнопкою відкрийте його меню.
+Click to look at them. Until then, its settings wait.
+Клацніть, щоб переглянути їх. Доти його налаштування чекають.
+Click to see what's new.
+Клацніть, щоб побачити, що нового.
+Clicks
+Клацання
+Close
+Закрити
+Color
+Колір
+Color of graphs, bars, rings and dials
+Колір графіків, смужок, кілець і циферблатів
+Color the lights by heat
+Підсвітка за температурою
+Colors
+Кольори
+Colors that people with color blindness can tell apart.
+Кольори, які розрізняють люди з порушенням сприйняття кольорів.
+Columns
+Стовпчики
+Command
+Команда
+Commands for scripts
+Команди для скриптів
+Compact, one row
+Компактний, один рядок
+Compact, two rows
+Компактний, два рядки
+connected device that reports its battery
+під’єднаного пристрою, який повідомляє заряд
+Controller {}
+Геймпад {}
+Copied
+Скопійовано
+Copied. Paste it in a message.
+Скопійовано. Вставте в повідомлення.
+Copies barometer to where apps belong, with an entry in the Start menu and in Windows' list of apps. It works just as well without.
+Копіює barometer туди, де мають бути програми, і додає його в меню «Пуск» та до списку програм Windows. Без цього він працює так само добре.
+Copy
+Копіювати
+Copy and open GitHub
+Копіювати й відкрити GitHub
+Core Temp
+Core Temp
+CPU and GPU. The Sensors page has their source. Hiding them frees their space.
+CPU і GPU. Їхнє джерело вибирається на сторінці «Датчики». Якщо сховати їх, звільниться місце.
+CPU graph
+Графік CPU
+CPU temperature
+Температура CPU
+CPU temperature sensor filter
+Фільтр датчика температури CPU
+CPU usage stays visible without it.
+Навантаження CPU видно й без нього.
+Create one on Discord's website
+Створити на сайті Discord
+Critical
+Критично
+Critical color
+Колір критичного рівня
+Critical is always above the warning, and moves up with it if needed.
+Критичний рівень завжди вищий за попередження й за потреби піднімається разом із ним.
+Critical numbers slowly brighten and dim until they are fine again.
+Критичні числа повільно яскравішають і тьмяніють, доки не прийдуть у норму.
+Current song
+Поточна пісня
+Data used this month
+Трафік за цей місяць
+Days to keep
+Скільки днів зберігати
+Decrease
+Зменшити
+Dedicated VRAM
+Виділена відеопам’ять
+Details
+Подробиці
+Details have bigger graphs and the apps that use the most.
+У подробицях більші графіки й програми, що споживають найбільше.
+Device
+Пристрій
+Dial
+Циферблат
+Differs from the settings for everything.
+Відрізняється від загальних налаштувань.
+Discord
+Discord
+Discord wants an application for this. Create one with any name, and copy its application ID here.
+Для цього Discord потребує застосунку. Створіть його з будь-якою назвою та скопіюйте сюди його ідентифікатор.
+Disk activity
+Активність диска
+Disk reading speed
+Швидкість читання диска
+Disk space used
+Зайнято на диску
+Disk writing speed
+Швидкість запису диска
 Disks
 Диски
+Distance from the left
+Відстань зліва
+Distance from the top
+Відстань згори
+Do it again (Ctrl+Y)
+Повторити дію (Ctrl+Y)
+Do nothing
+Нічого не робити
+Does nothing
+Нічого не робить
+Does the same as scrolling to the next view.
+Робить те саме, що й прокручування до наступного подання.
+Don't skip it
+Не пропускати
+Done
+Готово
+Double click
+Подвійне клацання
+Download and upload rates after RAM and VRAM. Makes the widget wider.
+Швидкості завантаження й вивантаження після RAM і VRAM. Робить віджет ширшим.
+Download speed
+Швидкість завантаження
+Downloading version {}: {}
+Завантаження версії {}: {}
+Downloads a new version when it finds one. It takes over when barometer starts again.
+Завантажує нову версію, щойно знаходить її. Вона почне діяти після перезапуску barometer.
+Drag it anywhere on any taskbar, or use the arrow keys.
+Перетягніть його будь-куди на будь-якій панелі завдань або скористайтеся стрілками.
+Drag it to where you want it, and press Enter.
+Перетягніть його, куди хочете, і натисніть Enter.
+Drag the edges
+Перетягування країв
+Drag the widget, or use the arrow keys
+Перетягніть віджет або скористайтеся стрілками
+Drag them in the preview above to change their order, or use the arrows. Click one to change it.
+Перетягуйте їх у попередньому перегляді вгорі, щоб змінити порядок, або користуйтеся стрілками. Клацніть елемент, щоб змінити його.
+Drive
+Диск
+drive with that letter
+диска з такою літерою
+Drop it on a taskbar
+Відпустіть його на панелі завдань
+During games
+Під час ігор
+Each processor core
+Кожне ядро процесора
+Earlier
+Раніше
+Easier to read.
+Легше читати.
+Easy to see
+Добре видно
+Easy to tell apart
+Легко розрізнити
+Efficiency
+Енергоефективність
+Empty
+Порожній
+English
+English
+Enter {} first.
+Спершу введіть {}.
+Enter: keep     Esc: cancel     Home: reset
+Enter: зберегти     Esc: скасувати     Home: скинути
+Enter: keep     Esc: cancel     Home: reset     Tab: next screen
+Enter: зберегти     Esc: скасувати     Home: скинути     Tab: наступний екран
+Every minute of the time chosen above, for Excel and others.
+Кожна хвилина вибраного вгорі часу, для Excel та інших програм.
+Every other option
+Усі інші параметри
+Every reading as JSON.
+Усі показники у форматі JSON.
+Every reading as metrics.
+Усі показники як метрики.
+Every sensor of the programs that are running.
+Усі датчики запущених програм.
+Everyone who can see your status can see them. Discord has to run on this PC.
+Їх бачать усі, хто бачить ваш статус. Discord має працювати на цьому ПК.
+Everything
+Усе
+Everything in one file, for later or for another PC. The key for the web page is in it too, so don't publish it.
+Усе в одному файлі, на потім або для іншого ПК. Там є й ключ вебсторінки, тож не публікуйте його.
+Everything is stored in {}
+Усе зберігається в {}
+Everywhere, except for the levels on the Alerts page.
+Усюди, крім рівнів на сторінці «Оповіщення».
+Exit
+Вийти
+Extras
+Додаткове
+Fade in and out
+Плавна поява й зникнення
+Fahrenheit (°F)
+Фаренгейт (°F)
+Fan speed
+Швидкість вентилятора
+Filled
+Із заливкою
+Find a reading
+Знайти показник
+Find a sensor
+Знайти датчик
+Find a setting
+Знайти налаштування
+First steps
+Перші кроки
+Fit what it shows
+За вмістом
+Float above other windows
+Плавати поверх інших вікон
+Float if the taskbar can't be used
+Плавати, якщо панель завдань недоступна
+Follow the seasons
+За порами року
+Follows light, dark and high-contrast mode. Turn off to choose your own.
+Пристосовується до світлого, темного та висококонтрастного режимів. Вимкніть, щоб вибрати свої.
+Font family
+Шрифт
+Font size
+Розмір шрифту
+For a barometer.exe that you downloaded yourself, also without a connection.
+Для файлу barometer.exe, який ви завантажили самі, також без інтернету.
+For anything barometer can read, such as a full disk.
+Для всього, що barometer може прочитати, наприклад заповненого диска.
+For at least
+Протягом щонайменше
+For items that show what a command of yours writes.
+Для елементів, які показують те, що виводить ваша команда.
+For its graph, bar, ring or dial.
+Для його графіка, смужки, кільця чи циферблата.
+For other programs
+Для інших програм
+For the menu and this list.
+Для меню та цього списку.
+For the speeds and the amount of data.
+Для швидкостей і обсягу даних.
+Forget
+Забути
+Forget all of it
+Забути все
+Frames per second
+Кадри за секунду
+Free disk space
+Вільно на диску
+Free memory
+Вільна пам’ять
+Free software under the GPL-3.0 license, without ads or tracking.
+Вільна програма за ліцензією GPL-3.0, без реклами та стеження.
+Fri
+Пт
+from
+з
+From 1 to 10 seconds. Longer ones save a little power.
+Від 1 до 10 секунд. Довший інтервал трохи економить енергію.
+From 9 to 24 pixels. Large text needs one row to fit.
+Від 9 до 24 пікселів. Великий текст уміщується лише в один рядок.
+From the left edge of the taskbar, in logical pixels.
+Від лівого краю панелі завдань, у логічних пікселях.
+From the top of the taskbar, in logical pixels.
+Від верху панелі завдань, у логічних пікселях.
+Full
+Повний
+Full, two rows
+Повний, два рядки
+Gadget Registry
+Gadget Registry
+Games
+Ігри
+Gaming
+Ігри
+General
+Загальне
+Get new things early, before everything works.
+Отримуйте нове раніше, ще до того, як усе працює.
+GitHub answered with error {}.
+GitHub відповів помилкою {}.
+GitHub could not be reached. {}
+Не вдалося зв’язатися з GitHub. {}
+GitHub is busy. Try again in an hour.
+GitHub зараз перевантажений. Спробуйте за годину.
+GitHub's answer could not be read.
+Не вдалося прочитати відповідь GitHub.
+Go back to an earlier day
+Повернутися до попереднього дня
+Go back to it
+Повернутися до неї
+GPU graph
+Графік GPU
+GPU memory type
+Тип пам’яті GPU
+GPU temperature
+Температура GPU
+GPU temperature sensor filter
+Фільтр датчика температури GPU
+GPU usage stays visible without it.
+Навантаження GPU видно й без нього.
+Graph and bar color
+Колір графіків і смужок
+Graph behind the numbers
+Графік позаду чисел
+Graph history
+Час на графіках
+Graph length
+Довжина графіка
+Graph style
+Стиль графіків
+Graphics card
+Відеокарта
+Graphics card fan
+Вентилятор відеокарти
+Graphics card missing
+Немає відеокарти
+Graphics card power use
+Споживання відеокарти
+Graphics card speed
+Частота відеокарти
+Graphics card temperature
+Температура відеокарти
+Graphics card use
+Навантаження відеокарти
+Graphics memory
+Відеопам’ять
+Graphs
+Графіки
+Graphs and units
+Графіки та одиниці
+Guide
+Посібник
+Halloween
+Гелловін
+Heat
+Нагрів
+Help
+Довідка
+Hidden at this width
+Сховано за такої ширини
+Hide or show the widget
+Сховати або показати віджет
+Hide the widget
+Сховати віджет
+Hide when you are away
+Ховати, коли вас немає
+Hide while the screen is shared
+Ховати під час показу екрана
+Hiding
+Приховування
+Highest so far
+Максимум
+Highs, lows and averages count from the start of barometer.
+Максимум, мінімум і середнє рахуються від запуску barometer.
+History
+Історія
+Hold Ctrl, Alt, Shift or Win and press a letter, digit or function key. Esc cancels.
+Утримуйте Ctrl, Alt, Shift або Win і натисніть літеру, цифру чи функціональну клавішу. Esc скасовує.
+Holidays
+Свята
+Home Assistant and your own programs
+Home Assistant і ваші програми
+Hotkey for moving
+Клавіші для переміщення
+Hotkeys
+Сполучення клавіш
+Hottest
+Найгарячіша
+Hottest spot on the graphics card
+Найгарячіша точка відеокарти
+Hours
+Години
+How far back the graphs go.
+Скільки часу показують графіки.
+How several zones become one temperature. Hottest is safer for alerts.
+Як із кількох зон виходить одна температура. Для оповіщень надійніша найгарячіша.
+How things work, and what to try.
+Як усе працює і що спробувати.
+How wide each graph is.
+Ширина кожного графіка.
+HWiNFO
+HWiNFO
+HWiNFO may know it: then choose its sensor on the Sensors page.
+Можливо, це знає HWiNFO: тоді виберіть його датчик на сторінці «Датчики».
+HWiNFO, LibreHardwareMonitor, Core Temp, AIDA64 or MSI Afterburner has to run and share its sensors. The Sensors page tells how.
+HWiNFO, LibreHardwareMonitor, Core Temp, AIDA64 або MSI Afterburner має працювати й ділитися своїми датчиками. Як це зробити, пояснює сторінка «Датчики».
+I know them, load everything
+Я їх знаю, завантажити все
+I know them, use its settings
+Я їх знаю, узяти його налаштування
+Icon beside the clock
+Піктограма біля годинника
+Icons
+Піктограми
+In a call or a presentation, for apps that tell Windows about it.
+Під час дзвінка чи презентації, якщо програма повідомляє про це Windows.
+In logical pixels, with the slider below. You can also drag its edges on the taskbar.
+У логічних пікселях, повзунком нижче. Можна також перетягувати його краї на панелі завдань.
+In two rows, small items stand on top of each other. Graphs, rings and dials take the height of both.
+У двох рядках малі елементи стоять один над одним. Графіки, кільця й циферблати займають висоту обох.
+Increase
+Збільшити
+Install
+Встановити
+Install again
+Встановити знову
+Install from a file
+Встановити з файлу
+Install MSI Afterburner and leave its RivaTuner Statistics Server running during the game.
+Встановіть MSI Afterburner і не закривайте його RivaTuner Statistics Server під час гри.
+Install now
+Встановити зараз
+Install them at the next start
+Встановлювати під час наступного запуску
+Installing it restarts barometer and keeps your settings.
+Під час встановлення barometer перезапуститься, а налаштування збережуться.
+Internet connection
+З’єднання з інтернетом
+It doesn't answer. Another program may use this port.
+Не відповідає. Можливо, цей порт використовує інша програма.
+It goes back by itself as soon as it can. Updates of Windows or programs that change the taskbar can be the reason.
+Він повернеться сам, щойно зможе. Причиною можуть бути оновлення Windows або програми, що змінюють панель завдань.
+It is downloaded and takes over the next time barometer starts.
+Її завантажено, вона почне діяти під час наступного запуску barometer.
+It is part of the link.
+Він є частиною посилання.
+It is turned off in the settings.
+Це вимкнено в налаштуваннях.
+It isn't running.
+Не запущено.
+It needs a letter, digit or function key
+Потрібна літера, цифра або функціональна клавіша
+It needs a name that no other profile has.
+Потрібна назва, якої немає в іншого профілю.
+It reads less often then, and moves less. While the screen is off, it always rests.
+Тоді він рідше зчитує показники й менше рухається. Коли екран вимкнено, він завжди відпочиває.
+It shows readings again as soon as an app uses the card.
+Показники з’являться знову, щойно якась програма скористається відеокартою.
+It shrinks by itself when space is short, and returns when there is room again. Your own layout has any readings you like, in any order.
+Він сам зменшується, коли бракує місця, і повертається, коли воно знову є. У власному макеті можуть бути будь-які показники в будь-якому порядку.
+It takes over the next time barometer starts.
+Вона почне діяти під час наступного запуску barometer.
+It uses the settings for everything.
+Використовує загальні налаштування.
+It works.
+Працює.
+Items
+Елементи
+just added
+щойно додано
+Keep a log
+Вести журнал
+Keep your settings and the history, in case you install barometer again?
+Зберегти налаштування та історію на випадок, якщо ви знову встановите barometer?
+Keeping
+Зберігання
+Key
+Ключ
+Keyboard, fans and so on go from blue to red with the hottest temperature. OpenRGB has to run with its SDK server on.
+Клавіатура, вентилятори тощо змінюють колір від синього до червоного за найвищою температурою. OpenRGB має працювати з увімкненим сервером SDK.
+Label
+Підпис
+Labels
+Підписи
+Labels are slightly dimmer on purpose.
+Підписи навмисно трохи тьмяніші.
+Language
+Мова
+Laptops put their graphics card to sleep when nothing uses it. Reading it anyway keeps it awake, and the battery lasts less long.
+Ноутбуки присипляють відеокарту, коли вона нікому не потрібна. Якщо все одно зчитувати її, вона не засне, і батареї вистачить на менше.
+Last checked: {}
+Остання перевірка: {}
+Last day
+Останній день
+Last hour
+Остання година
+Last week
+Останній тиждень
+Later
+Пізніше
+Layout
+Макет
+left
+лівий
+Left click
+Клацання лівою
+Length of a snooze
+Тривалість паузи
+Let go to put it here
+Відпустіть, щоб залишити тут
+LibreHardwareMonitor
+LibreHardwareMonitor
+Light or dark
+Світле чи темне
+Lights
+Підсвітка
+Like the others
+Як в інших
+Like Windows
+Як у Windows
+Line
+Лінія
+Lines between the columns
+Лінії між стовпцями
+Link from the other PC
+Посилання з іншого ПК
+Links
+Зв’язки
+List all readings and actions
+Перелічити всі показники й дії
+Load
+Завантажити
+Load a copy
+Завантажити копію
+Load without them
+Завантажити без них
+Look
+Спосіб показу
+Look at it
+Переглянути
+Look for new versions
+Шукати нові версії
+Lowest so far
+Мінімум
+Lowest {}, average {}, highest {}
+Мінімум {}, середнє {}, максимум {}
+main
+основний
+Make it wider under Width.
+Зробіть його ширшим у розділі «Ширина».
+Make your own
+Створити власні
+Makes both ends of the taskbar look even. Details that don't fit are left out. A clock alone leaves room for CPU and GPU.
+Робить обидва краї панелі завдань рівними на вигляд. Деталі, що не вміщаються, зникають. Ширини самого годинника вистачає для CPU і GPU.
+Makes the widget wider or narrower.
+Робить віджет ширшим або вужчим.
+Marks for high numbers
+Позначки для високих чисел
+Match the clock and tray icons
+Як годинник і піктограми
+Match the taskbar's colors
+Кольори панелі завдань
+Memory
+Пам’ять
+Memory and disks
+Пам’ять і диски
+Memory type, filters and scripts
+Тип пам’яті, фільтри та скрипти
+Memory use
+Використання пам’яті
+microphone
+мікрофона
+Microphone in use
+Мікрофон використовується
+Middle click
+Клацання середньою
+Minutes without the mouse or the keyboard. 0 never hides it.
+Хвилини без миші та клавіатури. 0 ніколи не ховає його.
+Mon
+Пн
+Monitor
+Монітор
+Monitor {}
+Монітор {}
+Monitors
+Монітори
+Motion
+Рух
+Mouse
+Миша
+Mouse and keys
+Миша та клавіші
+Mouse, headset or controller battery
+Заряд миші, навушників або геймпада
+Move barometer
+Переміщення barometer
+Move it now
+Перемістити зараз
+Move the widget
+Перемістити віджет
+Move this widget
+Перемістити цей віджет
+Moving
+Переміщення
+MSI Afterburner
+MSI Afterburner
+Mute the microphone
+Вимкнути мікрофон
+Mute the sound
+Вимкнути звук
+muted
+вимкнено
+My own
+Власний
+Name
+Назва
+Names, such as CPU
+Назви, наприклад CPU
+Narrower than about 300 it leaves out details, and at 0 it is hidden. Hidden temperatures reduce it.
+Якщо вужче ніж приблизно 300, зникають деталі, а за 0 він схований. Без температур потрібно менше.
+Neon
+Неон
 Network
 Мережа
+Network adapter
+Мережевий адаптер
+network adapter with that name
+мережевого адаптера з такою назвою
+Network speed
+Швидкість мережі
+Network speed unit
+Одиниця швидкості мережі
+New in this version
+Нове в цій версії
+New key
+Новий ключ
+Next power mode
+Наступний режим живлення
+Next to something, it follows when that moves.
+Поруч із чимось він рухається разом із ним.
+Next to something, it follows when that moves. Without room there, it goes to the nearest gap that fits.
+Поруч із чимось він рухається разом із ним. Якщо там немає місця, він займає найближчий вільний проміжок.
+Next view
+Наступне подання
+no
+ні
+No alerts for {} minutes
+Без оповіщень {} хв
+No answer.
+Немає відповіді.
+No game is running.
+Жодна гра не запущена.
+No graphics card was found.
+Відеокарту не знайдено.
+No notifications and no sounds then. Leave them empty for none.
+Тоді немає ні сповіщень, ні звуків. Залиште порожніми, якщо такі години не потрібні.
+no permission
+немає дозволу
+No readings at the moment.
+Наразі немає показників.
+No reminders until {}
+Без нагадувань до {}
+No running program has a sensor called {}.
+Жодна запущена програма не має датчика {}.
+No setting has these words. Try another one.
+Немає налаштування з такими словами. Спробуйте інші.
+No wider than its text and graphs need.
+Не ширше, ніж потребують текст і графіки.
+Nobody knows that address.
+Ніхто не знає такої адреси.
+None
+Немає
+Not a color. Use #RRGGBB or #AARRGGBB.
+Це не колір. Напишіть #RRGGBB або #AARRGGBB.
+Not a time. Use one such as 22:30.
+Це не час. Напишіть, наприклад, 22:30.
+not a version
+це не версія
+Not connected
+Не під’єднано
+Not set
+Не задано
+Nothing
+Нічого
+Nothing from this time yet. barometer writes down one line each minute while it runs.
+За цей час ще нічого немає. barometer записує один рядок щохвилини, поки працює.
+Nothing happens yet
+Поки нічого не стається
+Nothing is playing.
+Нічого не відтворюється.
+Nothing right now.
+Зараз нічого.
+Nothing yet. The widget stays hidden without any.
+Поки нічого. Без елементів віджет лишається схованим.
+Notification
+Сповіщення
+Notifications
+Сповіщення
+Now
+Зараз
+Now: {}
+Зараз: {}
+Numbers
+Числа
+Numbers and a graph
+Числа й графік
+Numbers over a bar
+Числа над смужкою
+Of the other PC.
+З іншого ПК.
+Of this window, the widget's menu and the notifications.
+Цього вікна, меню віджета та сповіщень.
+Off
+Вимк.
+off
+вимк.
+Off, clicks go through the widget to the taskbar.
+Якщо вимкнено, клацання проходять крізь віджет до панелі завдань.
+Off, it lies on the desktop, behind other windows.
+Якщо вимкнено, він лежить на робочому столі, позаду інших вікон.
+Off, or over
+Вимкнено або завершилося
+On
+Увімк.
+on
+увімк.
+On battery
+Від батареї
+On the other PC, open Links in barometer, turn on the web page for other devices, and copy its link here.
+На іншому ПК відкрийте в barometer «Зв’язки», увімкніть вебсторінку для інших пристроїв і скопіюйте сюди її посилання.
+On this PC
+На цьому ПК
+On, or happening
+Увімкнено або відбувається
+Once, when the profile starts.
+Один раз, коли профіль починає діяти.
+One decimal place
+Один знак після коми
+One for each day. Forgetting removes all of them for good.
+Один на кожен день. Якщо забути, усі вони зникнуть назавжди.
+One graph with both
+Один графік з обома
+One row
+Один рядок
+Only a graph
+Лише графік
+Only copy
+Лише копіювати
+Only in your own network, and only with the key in the address. If Windows asks, allow barometer in private networks.
+Лише у вашій власній мережі й лише з ключем в адресі. Якщо Windows запитає, дозвольте barometer у приватних мережах.
+Only matters if another program uses the same one.
+Важливо, лише якщо інша програма використовує такий самий.
+Only needed when a reading is wrong.
+Потрібно, лише коли показник хибний.
+Only one letter, digit or function key is allowed
+Дозволено лише одну літеру, цифру або функціональну клавішу
+Only when I choose it
+Лише коли я його виберу
+Open
+Відкрити
+Open it there, and add it to the home screen if you like.
+Відкрийте її там і, якщо хочете, додайте на головний екран.
+Open Task Manager
+Відкрити Диспетчер завдань
+Open the menu
+Відкрити меню
+Open the settings
+Відкрити налаштування
+Open Windows Settings, Privacy & security, Location, and let desktop apps use it.
+Відкрийте «Настройки» Windows, «Конфіденційність і безпека», «Розташування» та дозвольте класичним програмам його використовувати.
+OpenRGB
+OpenRGB
+Opens What to show. Every page with “Settings for” at its top can be different here.
+Відкриває «Що показувати». Кожна сторінка з «Область дії» вгорі може бути тут інакшою.
+Or anywhere else
+Або будь-де
+Other versions
+Інші версії
+Outline
+Контур
+page file
+файлу підкачки
+Page file use
+Використання файлу підкачки
+Part of a thermal zone's name, for the CPU temperature.
+Частина назви теплової зони, для температури CPU.
+Part of the sensor's name in the other program.
+Частина назви датчика в іншій програмі.
+Parts of the settings file could not be used
+Частину файлу налаштувань не вдалося використати
+Paste its line of text here. It changes only this page.
+Вставте сюди його рядок тексту. Він змінює лише цю сторінку.
+Performance
+Продуктивність
+Pick a color
+Вибрати колір
+Ping
+Пінг
+Place
+Місце
+Place on the taskbar
+Місце на панелі завдань
+Play or pause music
+Відтворити або призупинити музику
+Play the sound
+Відтворити звук
+Port
+Порт
+Portable copy
+Портативна копія
+Position
+Розташування
+Power mode
+Режим живлення
+Power mode: balanced
+Режим живлення: збалансований
+Power mode: best efficiency
+Режим живлення: найкраща енергоефективність
+Power mode: best performance
+Режим живлення: найкраща продуктивність
+Press it anywhere to move the widget, and again when done.
+Натисніть будь-де, щоб перемістити віджет, і ще раз, коли закінчите.
+Press it anywhere, also in a game.
+Діє будь-де, навіть у грі.
+Press the keys…
+Натисніть клавіші…
+Preview: {}
+Попередній перегляд: {}
+Previous view
+Попереднє подання
+Processor
+Процесор
+Processor held back by heat or power
+Процесор сповільнено (нагрів, живлення)
+Processor power use
+Споживання процесора
+Processor speed
+Частота процесора
+Processor temperature
+Температура процесора
+Processor use
+Навантаження процесора
+Profile
+Профіль
+Profile {}
+Профіль {}
+Profiles
+Профілі
+Programs
+Програми
+Programs and files
+Програми та файли
+Programs that know more
+Програми, які знають більше
+Prometheus and Grafana
+Prometheus і Grafana
+Pulse when critical
+Пульсація на критичному рівні
+Put it back
+Повернути
+Put this page back to its defaults
+Повернути типові налаштування цієї сторінки
+Puts barometer and these settings into one folder, such as on a USB stick.
+Кладе barometer і ці налаштування в одну папку, наприклад на флешку.
+Puts every setting back to its default, also of other widgets, monitors and profiles.
+Повертає всі налаштування до типових, зокрема інших віджетів, моніторів і профілів.
+Quiet during games
+Тиша під час ігор
+Quiet hours
+Тихі години
+Quiet times
+Тиша
+RAM, VRAM and disk space
+RAM, VRAM і місце на диску
+React to the mouse
+Реагувати на мишу
+Reading
+Показник
+Reading for the other PC
+Показник для іншого ПК
+Reading it now.
+Зчитування.
+Reading of the icon
+Показник піктограми
+Reading of the other PC
+Показник іншого ПК
+Reading the files.
+Зчитування файлів.
+Reading them now.
+Зчитування.
+Readings
+Показники
+Ready-made views
+Готові подання
+Remind me again
+Нагадувати знову
+Remind me in a week
+Нагадати за тиждень
+Remove
+Вилучити
+Remove barometer from this PC?
+Видалити barometer із цього ПК?
+Remove the profile
+Вилучити профіль
+Remove this alert
+Вилучити це оповіщення
+Removes barometer from this PC. It asks whether to keep your settings.
+Видаляє barometer із цього ПК. Запитує, чи зберегти ваші налаштування.
+Replace them
+Замінити їх
+Replaces the settings with those from a file. Ctrl+Z brings yours back.
+Замінює налаштування на ті, що у файлі. Ctrl+Z поверне ваші.
+Report a problem
+Повідомити про проблему
+Reset
+Скинути
+Reset everything
+Скинути все
+Restart needed
+Потрібен перезапуск
+Restart the PC, or look for the card in Device Manager. Some laptops switch it off in their power saving modes.
+Перезапустіть ПК або знайдіть відеокарту в Диспетчері пристроїв. Деякі ноутбуки вимикають її в режимах економії енергії.
+Restarting barometer.
+Перезапуск barometer.
+Results for “{}”
+Результати для «{}»
+right
+правий
+Right click
+Клацання правою
+Right now it uses {} of the processor and {} of memory. This window is extra.
+Зараз він використовує {} процесора та {} пам’яті. Це вікно рахується окремо.
+Ring
+Кільце
+Rings and dials are as high as the taskbar.
+Кільця й циферблати заввишки як панель завдань.
+Rounded card
+Заокруглена картка
+Rounded corners
+Заокруглені кути
+Rows
+Рядки
+Run
+Запустити
+Run a program
+Запустити програму
+Run for: {}
+Запускати для: {}
+Run scripts every
+Запускати скрипти кожні
+Running, with {} sensors.
+Працює, датчиків: {}.
+Running. It tells the frames per second of a game.
+Працює. Повідомляє кадри за секунду у грі.
+Sat
+Сб
+Save
+Зберегти
+Save a copy
+Зберегти копію
+Save power on battery
+Економити енергію від батареї
+Saved as {}
+Збережено як {}
+Saves room without it.
+Без нього економиться місце.
+Screen
+Екран
+Scroll over the widget to see more: {}.
+Прокрутіть коліщатко над віджетом, щоб побачити більше: {}.
+Scrolling
+Прокручування
+Scrolling does something else now. Mouse and keys has that setting.
+Зараз прокручування робить щось інше. Це налаштовується на сторінці «Миша та клавіші».
+Scrolling over the widget shows it.
+З’являється, коли прокрутити коліщатко над віджетом.
+Seasons
+Пори року
+Second reading
+Другий показник
+Seconds after the last scroll. 0 stays where you left it.
+Секунди після останнього прокручування. За 0 лишається там, де ви зупинилися.
+Sensor
+Датчик
+Sensor by name
+Датчик за назвою
+Sensors
+Датчики
+Sensors of other programs
+Датчики інших програм
+Set it here
+Задати тут
+Settings
+Налаштування
+Settings file
+Файл налаштувань
+Settings for
+Область дії
+Share this look
+Поділитися цим виглядом
+Shared folder
+Спільна папка
+Shared GPU memory
+Спільна відеопам’ять
+Shared Memory
+Shared Memory
+Sharing
+Обмін
+Short peaks are normal, so give it some time.
+Короткі піки нормальні, тож дайте трохи часу.
+Show a notification
+Показати сповіщення
+Show again
+Показати знову
+Show details
+Показати подробиці
+Show details under the mouse
+Показувати подробиці під вказівником
+Show on all monitors
+Показувати на всіх моніторах
+Show readings in your Discord status
+Показувати показники у вашому статусі Discord
+Show the label
+Показувати підпис
+Show the readings in a browser
+Показувати показники у браузері
+Show the widget when you sign in.
+Показувати віджет після входу в систему.
+Show them
+Показати їх
+Shows 23.4% instead of 23%.
+Показує 23.4% замість 23%.
+Shows what a report would say about this PC first. Nothing is sent by itself.
+Спершу показує, що звіт розповість про цей ПК. Само собою нічого не надсилається.
+Skip this version
+Пропустити цю версію
+Smooth graphs
+Плавні графіки
+Snooze alerts
+Призупинити оповіщення
+Snoozing is in the menu of the widget and of the icon beside the clock.
+Пауза є в меню віджета й піктограми біля годинника.
+Sound
+Звук
+Sounds
+Звуки
+Space at the ends
+Відступ по краях
+Space between columns
+Проміжок між стовпцями
+speaker or headphones
+динаміка чи навушників
+Spreadsheet
+Електронна таблиця
+Spring
+Весна
+SSD temperature
+Температура SSD
+Stands in front of it. Empty for the usual one.
+Стоїть перед ним. Порожньо означає звичайний.
+Start AIDA64 and turn on shared memory under Preferences, External Applications.
+Запустіть AIDA64 й увімкніть спільну пам’ять у Preferences, External Applications.
+Start barometer to move its widget.
+Запустіть barometer, щоб перемістити його віджет.
+Start from one of these, and change what you like.
+Почніть з однієї з них і змініть, що хочете.
+Start highs and lows again
+Скинути максимуми й мінімуми
+Start HWiNFO (with Shared Memory Support), LibreHardwareMonitor (with its web server), Core Temp, AIDA64 (with shared memory) or MSI Afterburner. barometer finds it there by itself.
+Запустіть HWiNFO (з Shared Memory Support), LibreHardwareMonitor (з його вебсервером), Core Temp, AIDA64 (зі спільною пам’яттю) або MSI Afterburner. barometer сам знайде її там.
+Start HWiNFO and turn on Shared Memory Support in its settings.
+Запустіть HWiNFO й увімкніть Shared Memory Support у його налаштуваннях.
+Start it with {}
+Запускайте його через {}
+Start LibreHardwareMonitor and choose Options, Remote Web Server, Run.
+Запустіть LibreHardwareMonitor і виберіть Options, Remote Web Server, Run.
+Start over
+Почати спочатку
+Start that program and leave it running.
+Запустіть цю програму й не закривайте її.
+Start with Windows
+Запускати разом із Windows
+Stays after the app buttons
+Лишається після кнопок програм
+Stays before the Start button
+Лишається перед кнопкою «Пуск»
+Stays beside the notification area
+Лишається біля області сповіщень
+Stop sharing
+Припинити обмін
+Stream Deck and small screens
+Stream Deck і маленькі екрани
+Such as 1.1.1.1 or example.com. It is asked every few seconds while a ping is shown, which goes online. Empty turns it off.
+Наприклад 1.1.1.1 або example.com. Її запитують кожні кілька секунд, поки показується пінг, і для цього потрібен інтернет. Порожня вимикає його.
+Such as after an update of Windows that changes it.
+Наприклад після оновлення Windows, яке її змінює.
+Such as changing the power mode, or closing a program with a command.
+Наприклад, змінити режим живлення або закрити програму командою.
+Such as Wi-Fi or Ethernet.
+Наприклад Wi-Fi або Ethernet.
+Summary after a game
+Підсумок після гри
+Summer
+Літо
+Sun
+Нд
+Switches between views
+Перемикає подання
+System color
+Системний колір
+Temperature source
+Джерело температури
+Temperature unit
+Одиниця температури
+Temperatures
+Температури
+Temperatures are hidden. Turn them on under What to show to choose their source.
+Температури приховано. Увімкніть їх на сторінці «Що показувати», щоб вибрати їхнє джерело.
+Temperatures are hidden. Turn them on under What to show to set their alerts.
+Температури приховано. Увімкніть їх на сторінці «Що показувати», щоб налаштувати їхні оповіщення.
+Terminal
+Термінал
+Text
+Текст
+Text color
+Колір тексту
+Text from your own script
+Текст із вашого скрипту
+Text opacity
+Непрозорість тексту
+That didn't work: {}
+Не вдалося: {}
+That file isn't barometer.
+Цей файл не є barometer.
+That replaces the settings below, until you change them.
+Це замінює налаштування нижче, доки ви їх не зміните.
+The averages and highs of each minute stay on this PC. 0 keeps nothing.
+Середні та найвищі значення кожної хвилини лишаються на цьому ПК. 0 не зберігає нічого.
+The battery isn't in use.
+Батарея не використовується.
+The command failed.
+Команда не спрацювала.
+The command took too long.
+Команда виконувалася надто довго.
+The command wrote nothing.
+Команда нічого не вивела.
+The default is tuned for the taskbar.
+Типовий шрифт підібрано для панелі завдань.
+The download is larger than it should be.
+Завантаження більше, ніж має бути.
+The download is not the version it should be. Nothing was changed.
+Завантажено не ту версію. Нічого не змінено.
+The download was damaged. Nothing was changed.
+Завантаження пошкоджене. Нічого не змінено.
+The download was stopped.
+Завантаження зупинено.
+The driver doesn't report it.
+Драйвер цього не повідомляє.
+The emptiest one
+Найбільш розряджена
+The file could not be read: {}
+Не вдалося прочитати файл: {}
+The files
+Файли
+The first fan
+Перший вентилятор
+The first line of what it writes is shown. It runs again as often as the Sensors page says.
+Показується перший рядок того, що вона виводить. Вона запускається знову так часто, як задано на сторінці «Датчики».
+The first widget
+Перший віджет
+The graphics card is asleep to save power.
+Відеокарта спить, щоб економити енергію.
+The graphs get longer or shorter to make up for it.
+Графіки подовжуються або коротшають, щоб це врівноважити.
+The installed copy could not be set up.
+Не вдалося налаштувати встановлену копію.
+The line is the average, and the shade above it goes up to the highest. Point at a graph, or use the arrow keys, to see one moment.
+Лінія показує середнє значення, а затінення над нею сягає найвищого. Наведіть вказівник на графік або скористайтеся стрілками, щоб побачити певну мить.
+the location
+розташування
+The log
+Журнал
+The most it may take. Below what it needs it leaves out details, and at 0 it is hidden.
+Найбільше, що він може зайняти. Якщо менше, ніж потрібно, зникають деталі, а за 0 він схований.
+The names of their programs, with commas between them.
+Назви їхніх програм через кому.
+The network isn't connected.
+Мережу не під’єднано.
+The new version could not be put in place: {}
+Не вдалося поставити нову версію на місце: {}
+The new version could not be saved: {}
+Не вдалося зберегти нову версію: {}
+The new version could not be started: {}
+Не вдалося запустити нову версію: {}
+The new version didn't answer. Nothing was changed.
+Нова версія не відповіла. Нічого не змінено.
+The old file could not be backed up: {}
+Не вдалося зробити копію старого файлу: {}
+The old file is kept as {}
+Старий файл збережено як {}
+The one chosen under Sensors
+Вибрана на сторінці «Датчики»
+The other PC doesn't answer.
+Інший ПК не відповідає.
+The other PC doesn't share that reading.
+Інший ПК не ділиться цим показником.
+The other PC has no value for it now.
+Інший ПК зараз не має для нього значення.
+The other PC needs barometer, with the web page turned on for other devices.
+На іншому ПК потрібен barometer з увімкненою вебсторінкою для інших пристроїв.
+the other PC's address
+адресу іншого ПК
+The page can be put back to its first list at the top.
+Початковий список можна повернути кнопкою вгорі сторінки.
+The page from the first start.
+Сторінка з першого запуску.
+The processor's temperature is missing
+Немає температури процесора
+The same as for everything, until you change it.
+Так само, як для всього, доки ви це не зміните.
+The same key is in it twice
+Та сама клавіша трапляється двічі
+The same settings on several PCs
+Однакові налаштування на кількох ПК
+The settings file was repaired
+Файл налаштувань виправлено
+The shared file can't be read yet.
+Спільний файл поки не вдається прочитати.
+The taskbar can't be used, so the widget floats
+Панель завдань недоступна, тому віджет плаває
+The usual one
+Звичайний
+The usual one is the drive with Windows, or all of them for activity.
+Звичайний диск — це диск із Windows, а для активності всі разом.
+The widget as a picture, for anything that can show one from an address.
+Віджет як зображення, для всього, що може показати його за адресою.
+The widget is on one of them. Position has a setting to show it on all.
+Віджет є на одному з них. На сторінці «Розташування» можна показати його на всіх.
+The widget is too narrow to show anything, so it is hidden
+Віджет завузький, щоб щось показати, тому його сховано
+Themes
+Теми
+There are none yet.
+Поки немає.
+There is a barometer in this folder already.
+У цій папці вже є barometer.
+There is a newer one.
+Є новіша.
+There is a reminder again for the one after it.
+Про наступну нагадування знову буде.
+There is no log yet.
+Журналу ще немає.
+There is no release to download.
+Немає випуску для завантаження.
+There is no room for the widget, so it is hidden
+Для віджета немає місця, тому його сховано
+There is no room here
+Тут немає місця
+there is no such version
+такої версії немає
+There, add the item “A reading of another PC” and paste this link.
+Додайте там елемент «Показник іншого ПК» і вставте це посилання.
+These settings start programs
+Ці налаштування запускають програми
+They glide instead of jumping. Needs a little more of the processor.
+Вони ковзають, а не стрибають. Трохи більше навантажує процесор.
+They may go past midnight.
+Можуть переходити за північ.
+This is all a report says. Copy it, describe the problem on GitHub in your own words, and paste it there. Everyone can read it.
+Це все, що є у звіті. Скопіюйте його, опишіть проблему на GitHub своїми словами та вставте його туди. Його зможуть прочитати всі.
+This is the newest version.
+Це найновіша версія.
+This isn't a look. It starts with barometer-look: and has no gaps.
+Це не вигляд. Він починається з barometer-look: і не має пропусків.
+This isn't a settings file of barometer.
+Це не файл налаштувань barometer.
+This isn't such a link. It looks like 192.168.1.20:8790/cpuTemp?key=secret.
+Це не таке посилання. Воно схоже на 192.168.1.20:8790/cpuTemp?key=secret.
+This much
+Межа
+This PC
+Цей ПК
+This PC has no {}.
+На цьому ПК немає {}.
+This version isn't signed by barometer. Nothing was changed.
+Ця версія не підписана barometer. Нічого не змінено.
+Thu
+Чт
+Time since the last restart
+Час від останнього запуску
+To show two cards at once, add a second item with the other one.
+Щоб показати дві відеокарти водночас, додайте другий елемент з іншою.
+Try again
+Спробувати знову
+Tue
+Вт
+Turn it on where you chose that.
+Увімкніть це там, де ви його вибирали.
+Two digits fit best, such as a temperature.
+Найкраще вміщуються дві цифри, наприклад температура.
+Two rows
+Два рядки
+Undo (Ctrl+Z)
+Скасувати дію (Ctrl+Z)
+Uninstall
+Видалити
+Uninstall it
+Видалити його
+until
+до
+Update interval
+Інтервал оновлення
+Updates
+Оновлення
+Upload speed
+Швидкість вивантаження
+Use a look from someone else
+Узяти чужий вигляд
+Use Ctrl, Alt, Shift or Win with A to Z, 0 to 9 or F1 to F24
+Використайте Ctrl, Alt, Shift або Win разом із A–Z, 0–9 або F1–F24
+Use them
+Узяти їх
+Used and total amount
+Використано й усього
+Uses the settings for everything.
+Використовує загальні налаштування.
+Using the most memory
+Займають найбільше пам’яті
+Using the most: {}.
+Найбільше використовує: {}.
+Using the processor most
+Найбільше навантажують процесор
+Value
+Значення
+Version {}
+Версія {}
+Version {} is here
+Вийшла версія {}
+Version {} is skipped
+Версію {} пропущено
+Version {} takes over the next time barometer starts.
+Версія {} почне діяти під час наступного запуску barometer.
+Video decoding
+Декодування відео
+Video encoding
+Кодування відео
+View
+Подання
+View {}
+Подання {}
+Views
+Подання
+Volume
+Гучність
+Waiting for it.
+Очікування.
+Wake a sleeping card
+Будити сплячу відеокарту
+Warn
+Увага
+Warning color
+Колір попередження
+Warnings from 40 to 105 °C.
+Попередження від 40 до 105 °C.
+Warnings from 40 to 95 °C.
+Попередження від 40 до 95 °C.
+Warnings from 50 to 98% in use.
+Попередження від 50 до 98% використання.
+Web page
+Вебсторінка
+Website
+Вебсайт
+Wed
+Ср
+Welcome
+Вітаємо
+Welcome to barometer
+Вітаємо в barometer
+What barometer does, in a file on this PC. It helps to find out what went wrong.
+Що робить barometer, у файлі на цьому ПК. Допомагає з’ясувати, що пішло не так.
+What barometer needs itself
+Скільки потребує сам barometer
+What changed since the one before.
+Що змінилося від попередньої.
+What doesn't
+Що не працює
+What it changes
+Що він змінює
+What it shows
+Що вона показує
+What it watches.
+За чим стежити.
+What stands in front of the numbers.
+Що стоїть перед числами.
+What the button does
+Що робить кнопка
+What this item shows.
+Що показує цей елемент.
+What to show
+Що показувати
+What to show has the views to switch between.
+Подання для перемикання налаштовуються на сторінці «Що показувати».
+What works on this PC
+Що працює на цьому ПК
+What your PC is doing, on the taskbar
+Що робить ваш ПК, на панелі завдань
+When it is
+Коли значення
+When the widget appears, hides or changes its view.
+Коли віджет з’являється, ховається або змінює подання.
+When to use it
+Коли його застосовувати
+Where it comes from
+Звідки він
+While an app is in front
+Поки певна програма попереду
+While it is not connected, the widget is on the main one.
+Поки його не під’єднано, віджет показується на основному.
+While something fills the screen. The widget still changes its colors.
+Поки щось займає весь екран. Віджет і далі змінює кольори.
+Wi-Fi
+Wi-Fi
+Wi-Fi isn't connected.
+Wi-Fi не під’єднано.
+Wi-Fi strength
+Сигнал Wi-Fi
+Wider or narrower
+Ширше чи вужче
+Widget width
+Ширина віджета
+Widget {}
+Віджет {}
+Widgets
+Віджети
+Widgets and profiles
+Віджети та профілі
+Width
+Ширина
+Windows
+Windows
+Windows accent
+Акцент Windows
+Windows didn't allow the change. Nothing was changed.
+Windows не дозволила змінити це. Нічого не змінено.
+Windows didn't start the new version: {}
+Windows не запустила нову версію: {}
+Windows doesn't allow apps to use {}.
+Windows не дозволяє програмам використовувати {}.
+Windows doesn't say where apps belong.
+Windows не каже, де мають бути програми.
+Windows doesn't tell apps the processor's temperature on this PC.
+На цьому ПК Windows не повідомляє програмам температуру процесора.
+Windows protects the folder that barometer is in.
+Windows захищає папку, у якій лежить barometer.
+Windows shows a notification when something on the list happens.
+Windows показує сповіщення, коли стається щось зі списку.
+Windows tells apps little about temperatures and fans. One of these fills the gaps, if you like. barometer finds it by itself once it runs.
+Windows мало розповідає програмам про температури й вентилятори. За бажання прогалини заповнить одна з цих програм. barometer сам знайде її, коли вона працює.
+Windows thermal zone aggregation
+Об’єднання теплових зон Windows
+Windows thermal zone filter
+Фільтр теплових зон Windows
+Windows' accent color
+Акцентний колір Windows
+Windows' usual one
+Звичайний для Windows
+Winter
+Зима
+With a new one, every address from before stops working.
+З новим усі попередні адреси перестають працювати.
+With its own content, look and place, on the same taskbar or another.
+Зі своїм вмістом, виглядом і місцем, на тій самій панелі завдань чи на іншій.
+With the reading in it.
+Із показником усередині.
+With their files, to download them yourself.
+З їхніми файлами, щоб завантажити самостійно.
+With this, a single click waits a moment to see if a second one comes.
+З цим одне клацання трохи чекає, чи не буде другого.
+Without any of your own, the ready-made ones are back.
+Без власних повертаються готові.
+Without graphs
+Без графіків
+Without graphs, two rows
+Без графіків, два рядки
+Without the menu here, its place is the icon beside the clock.
+Якщо меню немає тут, воно є в піктограмі біля годинника.
+Words of its name are enough, such as “fan cpu”.
+Досить слів із його назви, наприклад «fan cpu».
+Work
+Робота
+Write everything as JSON
+Вивести все як JSON
+Write one reading
+Вивести один показник
+yes
+так
+You moved it by hand
+Ви перемістили його вручну
+Your changes could not be saved
+Ваші зміни не вдалося зберегти
+Your other PC wants to start programs here
+Ваш інший ПК хоче запускати тут програми
+Your other PC wants to start these programs here
+Ваш інший ПК хоче запускати тут ці програми
+Your own
+Власний
+Your taskbar
+Ваша панель завдань
+Your taskbar is at the side of the screen. The widget is as wide as it is.
+Ваша панель завдань збоку екрана. Віджет такий завширшки, як вона.
+{} above {}
+{} понад {}
+{} already has settings from another PC.
+У {} вже є налаштування з іншого ПК.
+{} below {}
+{} нижче {}
+{} for {} min
+{} протягом {} хв
+{} for {} s
+{} протягом {} с
+{} from {}
+{}, джерело: {}
+{} is off
+{}: немає
+{} is running but shares no readings.
+{} працює, але не ділиться показниками.
+{} isn't running.
+{} не запущено.
+{} isn't there.
+{} немає.
+{} isn't there. Windows doesn't list it.
+{} немає. Windows не бачить цієї відеокарти.
+{} min
+{} хв
+{} of them, and why they are missing.
+Кількість: {}. Тут написано, чому їх немає.
+{} of them. Click one to add it to your own layout.
+Кількість: {}. Клацніть показник, щоб додати його до власного макета.
+{} of {}
+{} з {}
+{} on average, {} at most
+у середньому {}, щонайбільше {}
+{} settings differ.
+Відмінних налаштувань: {}.
+{}, exact value
+{}, точне значення
+{}: not connected
+{}: не під’єднано
+{}: nothing
+{}: нічого
+{}: {} minutes
+{}: {} хв
+{}: {} on average, {} at most
+{}: у середньому {}, щонайбільше {}
