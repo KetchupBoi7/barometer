@@ -27,7 +27,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-GitHub runs the same, and starts the program on several versions of Windows.
+GitHub runs the same, and then uses the program on several versions of Windows with
+`scripts/on-screen.ps1`. Pictures of how it looked there are at the end of each run.
 
 - New settings and new readings need a line in [CHANGELOG.md](CHANGELOG.md).
 - No new dependencies without a very good reason. There are five, and the program is a
@@ -46,7 +47,7 @@ GitHub runs the same, and starts the program on several versions of Windows.
 | `crates/app/src/settings_window` | The settings, a separate process with one file per page |
 | `crates/app/src/links` | The web page, lights and Discord |
 | `crates/app/src/update.rs` | Updates |
-| `packaging`, `bucket` | Files for winget, Chocolatey and Scoop |
+| `scripts` | For releases, packages and the tests on a real desktop |
 
 Some facts that are hard to find out again:
 
@@ -80,6 +81,9 @@ $env:BAROMETER_PAGES = "content,alerts"
 cargo test -p barometer pictures
 ```
 
+With the same folder set, `cargo test -p barometer draws_` makes the README's pictures of
+the looks and the details.
+
 ### Translating
 
 `crates/core/src/uk.txt` has each English text, followed by its translation on the next
@@ -97,9 +101,9 @@ git checkout v0.3.0
 cargo build -p barometer --release --locked
 ```
 
-Use the version of Rust that `.github/workflows/build.yml` names and the version of the
-Visual Studio build tools that the notes of the release name. Then compare the SHA-256
-of `target\release\barometer.exe` with the one in the notes.
+Use the versions of Rust, the C++ build tools and the Windows SDK that the notes of the
+release name. Then compare the SHA-256 of `target\release\barometer.exe` with the one
+there.
 
 ## Publishing a version
 
@@ -108,6 +112,16 @@ of `target\release\barometer.exe` with the one in the notes.
    Windows that it has, and prepares a draft of the release with the notes from the
    changelog.
 3. Look at the draft, try the file, and press **Publish release**. Only then do
-   installed copies see it. A beta is published as a pre-release.
-4. Run the workflow **Packages**, which fills in the files for Scoop, winget and
-   Chocolatey.
+   installed copies see it. A tag such as `v0.4.0-beta.1` makes a pre-release, which only
+   copies with **Also test versions** turned on see.
+4. The workflow **Packages** then tries the new version with Scoop and Chocolatey. Scoop
+   needs nothing else. For winget and Chocolatey, download the files that the workflow
+   kept and send them in from an account there: a pull request to
+   [winget-pkgs](https://github.com/microsoft/winget-pkgs), and `choco push`.
+
+### Signing updates
+
+Without this, an installed copy trusts what GitHub says about a release. With it, updates
+also need a signature that only the owner of the key can make. `scripts/update-key.ps1`
+explains how to make a key and where to put it. Copies built before that don't ask for
+signatures yet.

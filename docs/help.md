@@ -207,7 +207,7 @@ Or compare its checksum with the one in the notes of the release:
 Get-FileHash barometer.exe
 ```
 
-Building the same commit with the same version of Rust gives the same file.
+Building the same commit with the same tools gives the same file.
 [CONTRIBUTING.md](../CONTRIBUTING.md#building-the-same-file) says how.
 
 ## What goes online

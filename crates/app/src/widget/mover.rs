@@ -318,6 +318,7 @@ impl Widget {
     }
 
     fn move_input(&mut self, input: Input) -> Result<()> {
+        let geometry = self.around_mover();
         let Some(mover) = &mut self.mover else {
             return Ok(());
         };
@@ -325,8 +326,10 @@ impl Widget {
             Input::Grab(pointer) => {
                 let mut area = RECT::default();
                 unsafe { GetWindowRect(mover.frame, &mut area)? };
+                let margin = geometry.map_or(0, |geometry| mover.margin(&geometry));
                 let share = |at: i32, start: i32, end: i32| {
-                    f64::from(at - start) / f64::from((end - start).max(1))
+                    let length = end - start - 2 * margin;
+                    f64::from(at - start - margin) / f64::from(length.max(1))
                 };
                 mover.held = Some(Held {
                     grip: (
@@ -565,12 +568,7 @@ impl Widget {
             let scene = self
                 .state
                 .scene(&layout, &mover.settings, &palette, now, None);
-            // A column is as wide as its taskbar: there is no space around it.
-            let margin = if geometry.taskbar.vertical {
-                0
-            } else {
-                (3.0 * pixels).round() as i32
-            };
+            let margin = mover.margin(&geometry);
             let (color, corner) = match &mover.placement {
                 Some(placement) => {
                     let color = Color {
@@ -629,6 +627,15 @@ impl Widget {
 }
 
 impl Mover {
+    /// How far the frame reaches beyond the widget, in pixels.
+    fn margin(&self, geometry: &Geometry) -> i32 {
+        match &self.last {
+            Some((_, pixels)) if !geometry.taskbar.vertical => (3.0 * pixels).round() as i32,
+            // A column is as wide as its taskbar: there is no space around it.
+            _ => 0,
+        }
+    }
+
     fn length(&self) -> f64 {
         self.last
             .as_ref()

@@ -36,7 +36,12 @@ barometer is one file for 64-bit Windows 11. It needs no admin rights.
    taskbar, and a short welcome helps with the first choices.
 
 That is all. If you would rather have it in the Start menu and among the installed
-apps of Windows, choose **Install** on the **App** page of the settings.
+apps of Windows, choose **Install** on the **App** page of the settings. With
+[Scoop](https://scoop.sh), this does the same as steps 1 and 2:
+
+```
+scoop install https://github.com/KetchupBoi7/barometer/releases/latest/download/barometer.json
+```
 
 The file isn't signed, because certificates for that cost money every year. So
 Windows may warn you the first time: choose **More info**, then **Run anyway**. You

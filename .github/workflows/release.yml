@@ -41,7 +41,7 @@ jobs:
           BAROMETER_PRIVATE_KEY: ${{ secrets.BAROMETER_PRIVATE_KEY }}
         if: ${{ env.BAROMETER_PRIVATE_KEY != '' }}
         run: ./scripts/update-key.ps1 -Sign files/barometer.exe, files/barometer-arm64.exe
-      - name: Write the files for Scoop, winget and Chocolatey
+      - name: Write the file for Scoop
         run: |
           ./scripts/packages.ps1 -Version $env:GITHUB_REF_NAME.Substring(1) -Files files -Out packages
           Copy-Item packages/barometer.json files
@@ -60,7 +60,3 @@ jobs:
           $kind = if ($version.Contains('-')) { @('--prerelease') } else { @() }
           gh release create $env:GITHUB_REF_NAME $files.FullName --draft --verify-tag --title "barometer $version" --notes-file notes.md @kind
           if (-not $?) { exit 1 }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: packages
-          path: packages

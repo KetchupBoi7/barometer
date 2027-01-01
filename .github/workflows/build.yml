@@ -75,11 +75,17 @@ jobs:
           New-Item -ItemType Directory out | Out-Null
           Copy-Item target/release/barometer.exe out/${{ matrix.file }}
           Get-FileHash out/${{ matrix.file }} | Format-List
-          cl 2>&1 | Select-Object -First 1
+          # Whoever wants to build the same file needs the same tools. Rust takes
+          # the default C++ tools and the newest kit.
+          $programs = ${env:ProgramFiles(x86)}
+          $studio = & "$programs/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
+          $tools = (Get-Content "$studio/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt").Trim()
+          $kit = (Get-ChildItem "$programs/Windows Kits/10/Lib/10.*" -Directory | Sort-Object { [version]$_.Name } | Select-Object -Last 1).Name
+          "Rust $env:RUST_VERSION, C++ tools $tools, Windows SDK $kit" | Tee-Object out/${{ matrix.name }}.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
-          path: out/${{ matrix.file }}
+          path: out
           if-no-files-found: error
 
   # Uses the finished program on real desktops, with a real taskbar.
@@ -104,7 +110,7 @@ jobs:
           name: ${{ matrix.name }}
           path: out
       - name: Use it
-        run: ./scripts/on-screen.ps1 -Program out/${{ matrix.file }} -Pictures pictures -Install
+        run: ./scripts/on-screen.ps1 -Program out/${{ matrix.file }} -Pictures pictures -Mouse -Install
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

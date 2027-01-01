@@ -6,6 +6,7 @@
 #   scoop install https://github.com/KetchupBoi7/barometer/releases/latest/download/barometer.json
 # The winget folder is for a pull request to microsoft/winget-pkgs, and the
 # Chocolatey folder for "choco pack" and "choco push". Both need accounts there.
+# The workflow Packages tries all of this after a release.
 param(
     [Parameter(Mandatory)] [string]$Version,
     [Parameter(Mandatory)] [string]$Files,
@@ -129,6 +130,7 @@ Write-Text 'chocolatey/barometer.nuspec' @"
     <docsUrl>$home_/blob/main/docs/help.md</docsUrl>
     <bugTrackerUrl>$home_/issues</bugTrackerUrl>
     <licenseUrl>$home_/blob/v$Version/LICENSE</licenseUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/KetchupBoi7/barometer@v$Version/docs/icon.png</iconUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <releaseNotes>$home_/releases/tag/v$Version</releaseNotes>
     <tags>cpu gpu hardware-monitor system-monitor taskbar temperature widget</tags>

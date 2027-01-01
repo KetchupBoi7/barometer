@@ -1,14 +1,16 @@
 # Starts barometer on the real desktop, uses it and checks what is there.
 #
 # Made for GitHub's machines, whose desktops nobody uses. On your own PC it shows
-# a second widget and opens a few windows for about a minute. It never touches the
-# mouse, the keyboard or your own settings.
+# a second widget and opens a few windows for about a minute. Your own settings stay
+# as they are, and so do the mouse and the keyboard without -Mouse.
 #
 #   .\scripts\on-screen.ps1 -Program target\release\barometer.exe
 param(
     [Parameter(Mandatory)] [string]$Program,
     # Where pictures of everything go.
     [string]$Pictures = 'pictures',
+    # Also uses the real mouse and keyboard. Hands off meanwhile.
+    [switch]$Mouse,
     # Also installs and removes it, which replaces an installed copy.
     [switch]$Install
 )
@@ -16,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 $Program = (Resolve-Path $Program).Path
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $Pictures = (Resolve-Path $Pictures).Path
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -30,10 +32,13 @@ public static class Screen {
         public string Class, Title, Parent;
         public bool Visible;
         public Area Area;
+        // Filled in by whoever needs its middle.
+        public int X, Y;
         public int Width { get { return Area.Right - Area.Left; } }
         public int Height { get { return Area.Bottom - Area.Top; } }
         public override string ToString() {
-            return Class + " '" + Title + "' " + Width + "x" + Height + " at " + Area.Left + "," + Area.Top +
+            var title = Title.Split('\n')[0].Trim();
+            return Class + " '" + (title.Length > 60 ? title.Substring(0, 60) : title) + "' " + Width + "x" + Height + " at " + Area.Left + "," + Area.Top +
                 (Parent == "" ? "" : " in " + Parent) + (Visible ? "" : ", hidden");
         }
     }
@@ -54,6 +59,21 @@ public static class Screen {
 
     public static void UsePixels() { SetProcessDpiAwarenessContext(new IntPtr(-4)); }
     public static void Close(IntPtr window) { PostMessageW(window, 0x10, IntPtr.Zero, IntPtr.Zero); }
+
+    struct LastInput { public uint Size, Time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput last);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, int data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
+    public static double SecondsIdle() {
+        var last = new LastInput { Size = 8 };
+        GetLastInputInfo(ref last);
+        return unchecked((uint)Environment.TickCount - last.Time) / 1000.0;
+    }
+    public static void Point(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, UIntPtr.Zero); }
+    // 2 and 4 are the left button down and up, 8 and 16 the right one, and 2048 the wheel.
+    public static void Button(uint what, int data) { mouse_event(what, 0, 0, data, UIntPtr.Zero); }
+    public static void Key(byte key) { keybd_event(key, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 2, UIntPtr.Zero); }
     // All windows of a process, also those inside windows of others.
     public static List<Window> Of(uint wanted) {
         var all = new List<Window>();
@@ -127,6 +147,121 @@ Check 'it knows its version' ($version -match '^barometer \d+\.\d+\.\d+') $versi
 $taskbar = [Screen]::Of(0) | Where-Object Class -eq 'Shell_TrayWnd' | Select-Object -First 1
 Check 'there is a taskbar' ($null -ne $taskbar) "$taskbar"
 
+function Set-Setting([string]$setting) { [void](Ask ($mine + '--set', $setting)) }
+function Get-Menu { Get-Mine '#32768' }
+function Move-To([int]$x, [int]$y) { [Screen]::Point($x, $y); Start-Sleep -Milliseconds 120 }
+function Push([int]$down, [int]$up) { [Screen]::Button($down, 0); Start-Sleep -Milliseconds 60; [Screen]::Button($up, 0) }
+function Drag([int]$x, [int]$y, [int]$by, [int]$down = 0) {
+    Move-To $x $y
+    [Screen]::Button(2, 0); Start-Sleep -Milliseconds 120
+    foreach ($step in 1..4) { Move-To ($x + $by * $step / 4) ($y + $down * $step / 4) }
+    [Screen]::Button(4, 0); Start-Sleep -Milliseconds 600
+}
+# What only a real pointer shows. Nothing here waits for long.
+function Use-Mouse {
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $middle = { Move-To ($screen.Width / 2) ($screen.Height / 3) }
+    function Get-Place { $now = Get-Mine 'BarometerWidget'; $now.X = ($now.Area.Left + $now.Area.Right) / 2; $now.Y = ($now.Area.Top + $now.Area.Bottom) / 2; $now }
+
+    if ([Screen]::SecondsIdle() -gt 65) {
+        Set-Setting 'hideIdleMinutes=1'
+        Check 'it hides while nobody is there' ($null -ne (Wait-For { if (-not (Get-Mine 'BarometerWidget')) { 'hidden' } } 8))
+        [Screen]::Point(300, 300)
+        Check 'and returns with the pointer' ($null -ne (Wait-For { Get-Mine 'BarometerWidget' } 8))
+        Set-Setting 'hideIdleMinutes=0'
+    }
+
+    & $middle
+    $at = Get-Place
+    Move-To $at.X $at.Y; Move-To ($at.X + 3) $at.Y
+    $panel = Wait-For { Get-Mine 'BarometerPanel' } 4
+    Check 'resting the pointer shows details' ($null -ne $panel) "$panel"
+    if ($panel) { Save-Picture 'hover' $panel.Area 6 }
+    & $middle
+    Check 'and leaving hides them' ($null -ne (Wait-For { if (-not (Get-Mine 'BarometerPanel')) { 'hidden' } } 4))
+
+    Move-To $at.X $at.Y; Push 2 4
+    Start-Sleep -Milliseconds 900
+    $panel = Get-Mine 'BarometerPanel'
+    Check 'a click shows bigger ones' ($panel.Height -gt 300) "$panel"
+    Push 2 4
+    Check 'and another click hides them' ($null -ne (Wait-For { if (-not (Get-Mine 'BarometerPanel')) { 'hidden' } } 4))
+    & $middle
+
+    $first = (Get-Mine 'BarometerWidget').Title -replace '[-\d.,/%]+', '#'
+    Move-To $at.X $at.Y; [Screen]::Button(2048, -120)
+    $next = Wait-For { $title = (Get-Mine 'BarometerWidget').Title -replace '[-\d.,/%]+', '#'; if ($title -ne $first) { $title } } 4
+    Check 'the wheel shows the next view' ($null -ne $next) "$next"
+    if ($taskbar) { Start-Sleep -Milliseconds 700; Save-Picture 'view' $taskbar.Area }
+    [Screen]::Button(2048, 120); Start-Sleep -Milliseconds 400
+
+    Push 8 16
+    $menu = Wait-For { Get-Menu } 4
+    Check 'the right button opens the menu' ($null -ne $menu) "$menu"
+    Start-Sleep -Milliseconds 300
+    if ($menu) { Save-Picture 'menu' $menu.Area 6 }
+    [Screen]::Key(0x1B); [Screen]::Key(0x1B)
+    Check 'and Escape closes it' ($null -ne (Wait-For { if (-not (Get-Menu)) { 'closed' } } 4))
+    & $middle
+
+    $before = Get-Place
+    Drag ($before.Area.Right - 2) $before.Y 40
+    $after = Get-Mine 'BarometerWidget'
+    Check 'dragging its edge makes it wider' ([Math]::Abs($after.Width - $before.Width - 40) -le 3) "$($before.Width), then $($after.Width) pixels"
+    & $middle
+
+    [void](Ask ($mine + '--do', 'move'))
+    $frame = Wait-For { [Screen]::Of($running.Id) | Where-Object { $_.Class -eq 'BarometerMover' -and $_.Visible -and [Math]::Abs($_.Width - $after.Width) -le 12 } | Select-Object -First 1 } 4
+    Check 'it can be moved' ($null -ne $frame) "$frame"
+    if ($frame) {
+        if ($taskbar) { $area = $taskbar.Area; $area.Top -= 90; Save-Picture 'moving' $area }
+        Drag (($frame.Area.Left + $frame.Area.Right) / 2) $before.Y 70
+        [Screen]::Key(0x0D); Start-Sleep -Milliseconds 900
+        $moved = Get-Mine 'BarometerWidget'
+        Check 'and stays where it was dropped' ([Math]::Abs($moved.Area.Left - $after.Area.Left - 70) -le 12) "$($after.Area.Left), then $($moved.Area.Left)"
+    }
+    & $middle
+
+    foreach ($look in 'card', 'blur') {
+        Set-Setting "background=$look"; Start-Sleep -Milliseconds 700
+        if ($taskbar) { Save-Picture "background-$look" $taskbar.Area }
+    }
+    Set-Setting 'floating=true'
+    $floating = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now -and $now.Parent -eq '') { $now } } 5
+    Check 'it can float' ($null -ne $floating) "$floating"
+    if ($floating) {
+        $at = Get-Place
+        Drag $at.X $at.Y -150 -120
+        $now = Get-Mine 'BarometerWidget'
+        Check 'and be dragged anywhere' ([Math]::Abs($now.Area.Left - $at.Area.Left + 150) -le 3 -and [Math]::Abs($now.Area.Top - $at.Area.Top + 120) -le 3) "$at, then $now"
+        & $middle
+        Save-Picture 'floating' $now.Area 30
+    }
+    Set-Setting 'floating=false'; Set-Setting 'background=nothing'
+
+    Set-Setting 'language=ukrainian'; Start-Sleep -Milliseconds 700
+    $at = Get-Place
+    Move-To $at.X $at.Y; Push 8 16
+    $menu = Wait-For { Get-Menu } 4
+    Start-Sleep -Milliseconds 300
+    if ($menu) { Save-Picture 'menu-ukrainian' $menu.Area 6 }
+    [Screen]::Key(0x1B); [Screen]::Key(0x1B); Start-Sleep -Milliseconds 300
+    Push 2 4; Start-Sleep -Milliseconds 1200
+    $panel = Get-Mine 'BarometerPanel'
+    Check 'it speaks Ukrainian' ($panel.Title -match '[\u0400-\u04FF]') "$panel"
+    if ($panel) { Save-Picture 'details-ukrainian' $panel.Area 6 }
+    Push 2 4; & $middle
+    Set-Setting 'language=english'
+
+    # Memory use is always above this, so it comes at once.
+    Add-Content $config "`n[[rules]]`non = true`nreading = `"ram`"`nwhen = `"above`"`nvalue = 5`nseconds = 0`nnotify = true" -Encoding ascii
+    Start-Sleep -Seconds 4
+    $area = New-Object Screen+Area
+    $area.Left = $screen.Width - 460; $area.Right = $screen.Width; $area.Top = $screen.Height - 400; $area.Bottom = $screen.Height
+    Save-Picture 'alert' $area
+    Check 'an alert tells somebody' ([bool](Select-String $errors -Pattern '^alert: ' -Quiet))
+}
+
 $errors = Join-Path $folder 'errors.txt'
 $running = Start-Process $Program -ArgumentList ($mine + '--verbose') -PassThru -RedirectStandardError $errors
 $null = $running.Handle
@@ -189,6 +324,8 @@ try {
     }
     if (-not $settings.HasExited) { $settings.Kill() }
 
+    if ($Mouse) { Use-Mouse }
+
     $report = Ask ($mine + '--report')
     Check 'the report says something' ($report -match 'Widget: ') ''
     Set-Content (Join-Path $Pictures 'report.txt') $report -Encoding UTF8
@@ -203,7 +340,7 @@ try {
 } finally {
     if (-not $running.HasExited) { $running.Kill() }
     Write-Host '--- what it said'
-    Get-Content $errors | Select-Object -First 60 | Write-Host
+    Get-Content $errors | Where-Object { $_ -notmatch '^sample in ms' } | Select-Object -First 80 | Write-Host
     Write-Host '---'
 }
 

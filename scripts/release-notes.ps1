@@ -15,7 +15,12 @@ $part = [regex]::Match($all, "(?ms)^## \[?$([regex]::Escape($Version))\]?[^\r\n]
 if (-not $part) { throw "CHANGELOG.md says nothing about $Version." }
 # GitHub keeps the line breaks of notes, unlike those of files.
 $part = [regex]::Replace($part, '(?<=\S)\r?\n(?! *([-*+]|#|\d+\.) |\r?\n)\s*', ' ')
-$hash = { param($file) (Get-FileHash (Join-Path $Files $file) -Algorithm SHA256).Hash.ToLower() }
+# One line of the table: the file, its checksum and the tools it was built with.
+function Get-Line([string]$name) {
+    $hash = (Get-FileHash (Join-Path $Files "$name.exe") -Algorithm SHA256).Hash.ToLower()
+    $tools = Get-Content (Join-Path $Files "$name.txt") -ErrorAction SilentlyContinue
+    "| ``$name.exe`` | ``$hash`` | $tools |"
+}
 $where = if ($Run) { " in [this run]($Run)" } else { '' }
 @"
 $part
@@ -36,10 +41,10 @@ With [Scoop](https://scoop.sh): ``scoop install $home_/releases/latest/download/
 
 GitHub built both from commit $($Commit.Substring(0, 7))$where. ``gh attestation verify barometer.exe --repo KetchupBoi7/barometer`` [proves it]($home_/blob/main/docs/help.md#checking-the-download).
 
-| File | SHA-256 |
-|---|---|
-| ``barometer.exe`` | ``$(& $hash 'barometer.exe')`` |
-| ``barometer-arm64.exe`` | ``$(& $hash 'barometer-arm64.exe')`` |
+| File | SHA-256 | Built with |
+|---|---|---|
+$(Get-Line 'barometer')
+$(Get-Line 'barometer-arm64')
 
 barometer started as a port of the Windhawk mod [Taskbar System Info](https://github.com/starychenko/windhawk-taskbar-system-info) by Yevhenii Starychenko, under the same licence, GPL-3.0.
 "@

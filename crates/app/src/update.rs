@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Data::Json::{JsonArray, JsonObject};
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, WAIT_OBJECT_0,
+};
 use windows::Win32::Security::Cryptography::*;
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, WaitForSingleObject, CREATE_NO_WINDOW,
@@ -412,15 +414,36 @@ fn try_out(program: &Path) -> Result<Version, String> {
 
 fn swap(program: &Path, new: &Path) -> std::io::Result<()> {
     let old = old_file(program);
-    match std::fs::remove_file(&old) {
+    match patiently(|| std::fs::remove_file(&old)) {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    std::fs::rename(program, &old)?;
-    std::fs::rename(new, program).inspect_err(|_| {
+    patiently(|| std::fs::rename(program, &old))?;
+    patiently(|| std::fs::rename(new, program)).inspect_err(|_| {
         // Nothing has taken its name, so this puts it back.
-        let _ = std::fs::rename(&old, program);
+        let _ = patiently(|| std::fs::rename(&old, program));
     })
+}
+
+/// Virus scanners like to look at programs that just changed, and nobody can
+/// rename them during that.
+fn patiently(work: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    const PATIENCE: Duration = Duration::from_secs(3);
+    let busy = [
+        ERROR_ACCESS_DENIED,
+        ERROR_SHARING_VIOLATION,
+        ERROR_LOCK_VIOLATION,
+    ]
+    .map(|code| Some(code.0 as i32));
+    let started = Instant::now();
+    loop {
+        match work() {
+            Err(error) if busy.contains(&error.raw_os_error()) && started.elapsed() < PATIENCE => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// In a folder such as Program Files: Windows asks, and then this same program
@@ -590,6 +613,7 @@ mod tests {
 
     #[test]
     fn swaps_files_and_puts_them_back() {
+        use std::os::windows::fs::OpenOptionsExt;
         let folder = std::env::temp_dir().join(format!("barometer-update-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let program = folder.join("my barometer.exe");
@@ -603,6 +627,20 @@ mod tests {
             assert_eq!(read(&old_file(&program)), before);
             assert!(!new.exists());
         }
+        // Somebody else looks at both files for a moment.
+        std::fs::write(&new, "three").unwrap();
+        let looks = [&program, &new].map(|file| {
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).share_mode(1).open(file).unwrap()
+        });
+        assert!(std::fs::rename(&program, folder.join("elsewhere")).is_err());
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(looks);
+        });
+        swap(&program, &new).unwrap();
+        reader.join().unwrap();
+        assert_eq!(read(&program), "three");
         // Without a new file, the old one keeps its place.
         assert!(swap(&program, &new).is_err());
         assert_eq!(read(&program), "three");

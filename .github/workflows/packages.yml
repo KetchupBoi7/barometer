@@ -1,0 +1,58 @@
+name: Packages
+
+# Installs a published version with Scoop and Chocolatey, and keeps the files for
+# winget and Chocolatey, which have to be sent in from an account there.
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A published version, such as 0.3.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: Try them
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version || github.event.release.tag_name }}
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          "VERSION=$version" >> $env:GITHUB_ENV
+          gh release download "v$version" --pattern '*.exe' --dir files
+          if (-not $?) { exit 1 }
+          $published = (gh release view "v$version" --json publishedAt | ConvertFrom-Json).publishedAt
+          ./scripts/packages.ps1 -Version $version -Files files -Out packages -Date $published.ToString('yyyy-MM-dd')
+      - name: Scoop
+        run: |
+          Invoke-RestMethod https://get.scoop.sh -OutFile scoop.ps1
+          ./scoop.ps1 -RunAsAdmin
+          $env:PATH = "$HOME\scoop\shims;$env:PATH"
+          scoop install "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:VERSION/barometer.json"
+          $said = (& "$(scoop prefix barometer)\barometer.exe" --version | Out-String).Trim()
+          if ($said -ne "barometer $env:VERSION") { throw "It is $said." }
+          scoop uninstall barometer
+      - name: Chocolatey
+        run: |
+          choco pack packages/chocolatey/barometer.nuspec --output-directory packages/chocolatey
+          choco install barometer --source "$PWD/packages/chocolatey" --yes --no-progress
+          $program = "$env:ChocolateyInstall\lib\barometer\tools\barometer.exe"
+          $said = (& $program --version | Out-String).Trim()
+          if ($said -ne "barometer $env:VERSION") { throw "It is $said." }
+          choco uninstall barometer --yes
+          if (Test-Path $program) { throw 'Chocolatey left it there.' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packages
