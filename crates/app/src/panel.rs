@@ -21,7 +21,7 @@ use barometer_core::settings::{LayoutMode, Settings};
 use barometer_core::state::Shape;
 
 use crate::note;
-use crate::render::{Around, Canvas, Renderer};
+use crate::render::{Around, Canvas, Renderer, Surface};
 use crate::widget::{show_surface, Fade, WidgetLink};
 
 const CLASS: PCWSTR = w!("BarometerPanel");
@@ -283,51 +283,9 @@ impl State {
     }
 
     fn paint(&mut self, shown: &Shown) -> Result<()> {
-        let scale = shown.scale;
-        let palette = Palette::resolve(&shown.settings, shown.theme);
-        let size = f64::from(shown.settings.font_size + 1).max(12.0) * scale;
-        // Any mode but this one would assume how high the lines are.
-        let mode = LayoutMode::CompactOneRow;
-        let font = self.renderer.font((&shown.settings).into(), size, mode)?;
+        let surface = draw(&mut self.renderer, shown)?;
         let (bounds, work) = (shown.bounds, shown.work);
-        let gap = GAP * scale;
-        let tallest = f64::from(work.bottom - work.top) - 2.0 * gap;
-        let ((width, height), mut scene) =
-            shown.details.scene(&palette, scale, tallest, |text, face| {
-                self.renderer.measure(&font, text, face)
-            });
-        let whole = Rect {
-            x: 0.0,
-            y: 0.0,
-            width,
-            height,
-        };
-        let (color, frame, opacity) = card(&shown.theme, palette.text);
-        let radius = 8.0 * scale;
-        let behind = [
-            Shape::Box {
-                rect: whole,
-                radius,
-                color,
-                opacity,
-            },
-            Shape::Frame {
-                rect: whole,
-                radius,
-                width: scale.round().max(1.0),
-                color: frame,
-                opacity: 1.0,
-            },
-        ];
-        scene.back.splice(0..0, behind);
-        let canvas = Canvas {
-            width,
-            height,
-            scale,
-        };
-        let surface = self
-            .renderer
-            .draw(canvas, &scene, &font, Around::default())?;
+        let gap = GAP * shown.scale;
         self.corner = beside(
             shown.anchor,
             (surface.width, surface.height),
@@ -376,6 +334,51 @@ impl State {
     }
 }
 
+/// As high as it has to be, and no higher than the screen without the taskbar.
+fn draw<'a>(renderer: &'a mut Renderer, shown: &Shown) -> Result<&'a Surface> {
+    let scale = shown.scale;
+    let palette = Palette::resolve(&shown.settings, shown.theme);
+    let size = f64::from(shown.settings.font_size + 1).max(12.0) * scale;
+    // Any mode but this one would assume how high the lines are.
+    let mode = LayoutMode::CompactOneRow;
+    let font = renderer.font((&shown.settings).into(), size, mode)?;
+    let tallest = f64::from(shown.work.bottom - shown.work.top) - 2.0 * GAP * scale;
+    let ((width, height), mut scene) =
+        shown.details.scene(&palette, scale, tallest, |text, face| {
+            renderer.measure(&font, text, face)
+        });
+    let whole = Rect {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    let (color, frame, opacity) = card(&shown.theme, palette.text);
+    let radius = 8.0 * scale;
+    let behind = [
+        Shape::Box {
+            rect: whole,
+            radius,
+            color,
+            opacity,
+        },
+        Shape::Frame {
+            rect: whole,
+            radius,
+            width: scale.round().max(1.0),
+            color: frame,
+            opacity: 1.0,
+        },
+    ];
+    scene.back.splice(0..0, behind);
+    let canvas = Canvas {
+        width,
+        height,
+        scale,
+    };
+    renderer.draw(canvas, &scene, &font, Around::default())
+}
+
 /// The colours of the background and its edge, and how strong the first is.
 fn card(theme: &Theme, text: Color) -> (Color, Color, f64) {
     let gray = |level| Color::rgb(level, level, level);
@@ -422,7 +425,12 @@ fn beside(anchor: RECT, (width, height): (i32, i32), bounds: RECT, work: RECT, g
 
 #[cfg(test)]
 mod tests {
+    use barometer_core::item::{Item, Look};
+    use barometer_core::metrics::App;
+    use barometer_core::reading::Reading;
+
     use super::*;
+    use crate::picture;
 
     const SCREEN: RECT = rect(0, 0, 1920, 1200);
 
@@ -451,6 +459,64 @@ mod tests {
         let right = rect(0, 0, 1850, 1200);
         let at = beside(rect(1855, 1000, 1915, 1190), size, SCREEN, right, 10);
         assert_eq!((at.x, at.y), (1440, 890));
+    }
+
+    /// Also makes the picture for the README, with `BAROMETER_PICTURES` set to
+    /// a folder.
+    #[test]
+    fn draws_the_details() {
+        let now = Instant::now();
+        let item = |reading| Item::new(reading, Look::Both);
+        let settings = Settings {
+            preferred_layout: LayoutMode::Custom,
+            items: [
+                Reading::CpuUse,
+                Reading::GpuUse,
+                Reading::CpuTemp,
+                Reading::Ram,
+            ]
+            .map(item)
+            .into(),
+            history_seconds: 180,
+            ..Settings::default()
+        };
+        let mut state = picture::example(&settings, now);
+        let mut latest = state.latest().unwrap().clone();
+        latest.apps = [
+            ("Photos", 11.0, 1.2),
+            ("Edge", 6.0, 2.4),
+            ("Explorer", 1.0, 0.2),
+        ]
+        .map(|(name, cpu, memory)| App {
+            name: name.into(),
+            cpu,
+            memory,
+        })
+        .into();
+        state.push(latest, &settings);
+        let mut renderer = Renderer::new().unwrap();
+        let mut height = |big: bool, scale: f64| {
+            let shown = Shown {
+                details: state.details(&settings, big, now),
+                settings: settings.clone(),
+                theme: Theme::default(),
+                anchor: RECT::default(),
+                bounds: SCREEN,
+                work: SCREEN,
+                scale,
+            };
+            let surface = draw(&mut renderer, &shown).unwrap();
+            if let Some(folder) = std::env::var_os("BAROMETER_PICTURES") {
+                let (width, height) = (surface.width as u32, surface.height as u32);
+                let file = barometer_core::png::write(width, height, &surface.rgba());
+                let name = format!("details-{big}-{scale}.png");
+                std::fs::write(std::path::Path::new(&folder).join(name), file).unwrap();
+            }
+            surface.height
+        };
+        let small = height(false, 1.0);
+        assert!(height(true, 1.0) > small);
+        assert!(height(true, 2.0) <= SCREEN.bottom);
     }
 
     #[test]

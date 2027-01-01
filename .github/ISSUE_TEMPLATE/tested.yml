@@ -1,0 +1,33 @@
+name: I tried it on my PC
+description: It works, or parts of it do. This fills the list of tested PCs.
+title: "Tested on "
+body:
+  - type: textarea
+    id: result
+    attributes:
+      label: What works, and what doesn't?
+      placeholder: Everything works. / All but the temperature of the SSD.
+    validations:
+      required: true
+  - type: checkboxes
+    id: special
+    attributes:
+      label: Is there something special about this PC?
+      options:
+        - label: AMD processor
+        - label: AMD graphics card
+        - label: Intel Arc graphics card
+        - label: External graphics card
+        - label: ARM processor
+        - label: HWiNFO, LibreHardwareMonitor, Core Temp, AIDA64 or MSI Afterburner with barometer
+        - label: StartAllBack, ExplorerPatcher, Start11 or TranslucentTB
+        - label: HDR, a touchscreen or Remote Desktop
+        - label: Windows 10
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: In the settings, choose **App**, **Report a problem**, **Copy and open GitHub**, and paste it here. `barometer --report` prints the same. Look it over first, since everyone can read it here.
+      render: text
+    validations:
+      required: true

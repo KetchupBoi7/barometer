@@ -1,0 +1,32 @@
+name: Something doesn't work
+description: A wrong or missing reading, a widget that isn't there, a crash.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [The guide](https://github.com/KetchupBoi7/barometer/blob/main/docs/help.md) explains the most common ones, such as a missing CPU temperature.
+
+        Ukrainian is fine too. / Можна й українською.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens, and what did you expect?
+      description: Pictures help. Check that they show nothing private.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      placeholder: |
+        1. Open …
+        2. Click …
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: In the settings, choose **App**, **Report a problem**, **Copy and open GitHub**, and paste it here. `barometer --report` prints the same. Look it over first, since everyone can read it here.
+      render: text
+    validations:
+      required: true

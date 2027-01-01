@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: The guide
+    url: https://github.com/KetchupBoi7/barometer/blob/main/docs/help.md
+    about: What each reading needs, and what to try if something doesn't work.

@@ -215,6 +215,15 @@ impl Preview {
         self.needs = needs;
     }
 
+    /// Made-up readings from now on, for pictures that others will see.
+    #[cfg(test)]
+    pub fn use_example(&mut self, settings: &Settings) {
+        self.samples = mpsc::channel().1;
+        self.now = Instant::now();
+        self.state = picture::example(settings, self.now);
+        self.drawn = None;
+    }
+
     pub fn latest(&self) -> Option<&Snapshot> {
         self.state.latest()
     }

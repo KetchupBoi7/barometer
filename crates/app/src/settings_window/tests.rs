@@ -685,6 +685,10 @@ fn take_pictures() {
     screen.wait("readings", |screen| {
         screen.window.preview.latest().is_some()
     });
+    if !given("EXAMPLE").is_empty() {
+        let settings = screen.window.settings.clone();
+        screen.window.preview.use_example(&settings);
+    }
     for page in pages() {
         let name = format!("{page:?}").to_lowercase();
         if !wanted.is_empty() && !wanted.split(',').any(|wanted| wanted == name) {

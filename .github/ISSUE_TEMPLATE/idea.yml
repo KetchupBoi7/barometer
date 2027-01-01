@@ -1,0 +1,15 @@
+name: An idea
+description: Something that barometer could do or show.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like, and what for?
+      description: What it is for often leads to a better way of doing it.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        A few things are left out on purpose: a driver of its own for temperatures, fan control, overclocking, "free up RAM" buttons, accounts, ads and tracking.

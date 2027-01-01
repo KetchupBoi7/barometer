@@ -1,4 +1,10 @@
 # Puts Microsoft's C runtime into the program. Without this it needs a DLL that
 # not every PC has.
+#
+# /Brepro leaves the time of the build out, so that the same code always gives
+# the same file.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/Brepro"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/Brepro"]

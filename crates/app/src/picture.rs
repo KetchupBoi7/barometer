@@ -187,8 +187,128 @@ fn example_value(slot: &Slot, wave: f64) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use barometer_core::item::{Item, Look};
+    use barometer_core::settings::WidthMode;
+    use barometer_core::themes;
+
     use super::*;
-    use barometer_core::metrics::Snapshot;
+
+    /// Also makes the picture for the README, with `BAROMETER_PICTURES` set to
+    /// a folder.
+    #[test]
+    fn draws_every_look() {
+        let now = Instant::now();
+        let mut painter = Painter::new().unwrap();
+        let item = |reading: Reading, look: Look| Item::new(reading, look);
+        let own = |items: &[Item]| Settings {
+            preferred_layout: LayoutMode::Custom,
+            width_mode: WidthMode::Content,
+            items: items.to_vec(),
+            ..Settings::default()
+        };
+        let themed = |name: &str, mut settings: Settings| {
+            let theme = themes::ALL.iter().find(|theme| theme.name == name);
+            theme.unwrap().apply(&mut settings);
+            settings
+        };
+        use Reading::{
+            CpuCores, CpuTemp, CpuUse, DiskSpace, GpuPower, GpuTemp, GpuUse, NetDown, NetUp, Ram,
+            Vram,
+        };
+        let rows = [
+            vec![own(&[
+                item(CpuUse, Look::Ring),
+                item(GpuUse, Look::Ring),
+                item(Ram, Look::Ring),
+                item(CpuTemp, Look::Dial),
+                item(GpuTemp, Look::Dial),
+                item(NetDown, Look::Behind),
+                item(NetUp, Look::Behind),
+            ])],
+            vec![
+                themed(
+                    "Heat",
+                    own(&[
+                        item(CpuUse, Look::Both),
+                        item(GpuUse, Look::Both),
+                        item(Ram, Look::Bar),
+                        item(Vram, Look::Bar),
+                    ]),
+                ),
+                themed(
+                    "Terminal",
+                    own(&[
+                        item(CpuCores, Look::Graph),
+                        item(GpuUse, Look::Both),
+                        item(CpuTemp, Look::Text),
+                        item(GpuTemp, Look::Text),
+                    ]),
+                ),
+            ],
+            vec![
+                themed(
+                    "Neon",
+                    own(&[
+                        item(CpuUse, Look::Both),
+                        item(GpuUse, Look::Both),
+                        item(NetDown, Look::Text),
+                        item(NetUp, Look::Text),
+                    ]),
+                ),
+                themed(
+                    "Icons",
+                    own(&[
+                        item(CpuUse, Look::Both),
+                        item(GpuUse, Look::Both),
+                        item(DiskSpace, Look::Text),
+                        item(GpuPower, Look::Text),
+                    ]),
+                ),
+            ],
+        ];
+        const SCALE: f64 = 2.0;
+        let bar = (TASKBAR_HEIGHT * SCALE) as usize;
+        let (width, space) = (600 * SCALE as usize, 10 * SCALE as usize);
+        let height = rows.len() * (bar + space) - space;
+        let mut whole = vec![0u8; width * height * 4];
+        for (row, all) in rows.iter().enumerate() {
+            let top = row * (bar + space);
+            for pixel in whole[top * width * 4..][..bar * width * 4].chunks_mut(4) {
+                pixel.copy_from_slice(&[0x1C, 0x1C, 0x1C, 0xFF]);
+            }
+            let mut left = space;
+            for settings in all {
+                let input = Input {
+                    settings: settings.clone(),
+                    theme: Theme::default(),
+                    scale: SCALE,
+                    room: 2000.0,
+                    side: None,
+                    tray: None,
+                };
+                let state = example(settings, now);
+                let picture = painter.paint(&state, &input, now).unwrap().unwrap();
+                let (w, h) = (picture.width as usize, picture.height as usize);
+                assert!(left + w <= width, "row {row} is too wide: {}", left + w);
+                let first = top + (bar - h) / 2;
+                for (y, line) in picture.rgba.chunks(w * 4).enumerate() {
+                    let at = ((first + y) * width + left) * 4;
+                    for (under, over) in whole[at..][..w * 4].chunks_mut(4).zip(line.chunks(4)) {
+                        let through = 255 - u32::from(over[3]);
+                        for channel in 0..3 {
+                            let below = u32::from(under[channel]) * through / 255;
+                            under[channel] = over[channel].saturating_add(below as u8);
+                        }
+                    }
+                }
+                left += w + 2 * space;
+            }
+        }
+        if let Some(folder) = std::env::var_os("BAROMETER_PICTURES") {
+            let file = barometer_core::png::write(width as u32, height as u32, &whole);
+            std::fs::write(std::path::Path::new(&folder).join("looks.png"), file).unwrap();
+        }
+    }
 
     #[test]
     fn draws_what_fits() {

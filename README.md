@@ -2,85 +2,104 @@
 
 # barometer
 
-CPU, GPU, RAM and VRAM on the Windows 11 taskbar, with temperatures and history
-graphs. A single small app, written in Rust.
+What your PC is doing, on the Windows 11 taskbar: processor, graphics card,
+memory, temperatures and, if you like, some forty other readings. One small
+program, written in Rust.
 
 ![The widget on a dark taskbar: CPU and GPU use with temperatures and graphs, then RAM and VRAM with bars](docs/widget.png)
 
-barometer is a standalone port of the Windhawk mod
-[Taskbar System Info](https://github.com/starychenko/windhawk-taskbar-system-info).
-It aims for the same widget and the same settings without needing Windhawk.
+It started as a port of the Windhawk mod
+[Taskbar System Info](https://github.com/starychenko/windhawk-taskbar-system-info)
+and still looks like it at first. From there you can change nearly everything:
 
-> **Status:** early development. Two things have only been tested with stand-ins:
-> taskbars at the top and sides, and reading temperatures from HWiNFO.
+![Rings, dials, graphs behind numbers, and four of the themes](docs/looks.png)
+
+- **Show what you want:** any readings, in any order, as text, graphs, bars, rings
+  or dials. Scroll over the widget to see more.
+- **Ask for details:** rest the pointer on it, or click it for bigger graphs and the
+  apps that use the most.
+- **Get told:** a notification when something stays too hot, a disk is full, the
+  battery runs low or the graphics card disappears.
+- **Make it yours:** themes, colors, several widgets, settings for each monitor, and
+  profiles for games, work or battery that switch by themselves.
+- **No ads, no account, no tracking.** It goes online only for what you turn on.
+
+English and Ukrainian.
 
 ## Installing
 
-barometer is one file, `barometer.exe`, for 64-bit Windows 11. There is no
-installer, and it needs no admin rights.
+barometer is one file for 64-bit Windows 11. It needs no admin rights.
 
-1. Get `barometer.exe` from the [releases](../../releases), or
-   [build it yourself](#building).
-2. Put it in a folder where it can stay, and start it.
-3. To have it start by itself, right-click its icon in the notification area and
-   choose **Start with Windows**.
+1. Download `barometer.exe` from the [latest release](../../releases/latest).
+   (`barometer-arm64.exe` is for PCs with an ARM processor, such as a Snapdragon.)
+2. Put it in a folder where it can stay, and start it. The widget appears on the
+   taskbar, and a short welcome helps with the first choices.
 
-The file isn't signed, so Windows may warn you the first time you start it.
+That is all. If you would rather have it in the Start menu and among the installed
+apps of Windows, choose **Install** on the **App** page of the settings.
 
-To remove it, turn off **Start with Windows**, choose **Exit**, then delete
-`barometer.exe` and the folder `%APPDATA%\barometer`.
+The file isn't signed, because certificates for that cost money every year. So
+Windows may warn you the first time: choose **More info**, then **Run anyway**. You
+can [check that the file is the one GitHub built](docs/help.md#checking-the-download).
 
 ### Updating
 
-The **App** page of the settings shows the version. **Check for updates** there asks
-GitHub for a newer one, and **Update now** installs it: barometer compares the
-download with the checksum GitHub lists, tries it out, takes its place and restarts.
-Settings are kept. barometer never goes online unless you press that button.
+**Check for updates** on the **Updates** page asks GitHub for a newer version and
+shows what is new in it. You can install it at once or at the next start, be
+reminded later, or skip it. barometer compares the download with the checksum that
+GitHub lists and tries it out before it takes over. Settings are kept, and you can go
+back to an older version on the same page.
 
-Version 0.1.0 can't do this yet. To update it, choose **Exit** and replace
-`barometer.exe` with the new one.
+With **Look for new versions** turned on, it asks once a day by itself.
+
+### Removing
+
+If you chose **Install**, remove barometer like any other app in the settings of
+Windows. Otherwise turn off **Start with Windows**, choose **Exit** in its menu and
+delete `barometer.exe`. Its settings are in `%APPDATA%\barometer`.
 
 ## Using it
 
-The widget appears on the taskbar, and an icon in the notification area. Windows
-may first put the icon behind the `^` arrow. Click it for settings, or right-click
-it for **Move widget**, **Start with Windows** and **Exit**. Starting
-`barometer.exe` a second time also opens the settings.
+| | |
+|---|---|
+| Rest the pointer on it | Details |
+| Click | Bigger graphs, highs, lows and averages, and the busiest apps |
+| Scroll | The next view: processor, graphics card, memory and disks, network |
+| Middle button | Task Manager |
+| Right-click | The menu |
+| Drag an edge | Make it wider or narrower |
 
-![The settings window, with a live preview of the widget at the top](docs/settings.png)
+Each of these can do something else, or nothing. The icon beside the clock has the
+same menu. Windows may first put it behind the `^` arrow.
 
-There are four layouts. When space is short, the widget goes to a smaller one by
-itself:
+<img src="docs/details.png" width="324" alt="Details with graphs of the last minutes and the apps that use the most">
 
-![The four layouts: full with network speed, without graphs, compact in two rows, and compact in one row](docs/layouts.png)
+Starting `barometer.exe` a second time opens the settings. Changes apply at once, and
+Ctrl+Z takes them back.
 
-Changes apply immediately. They are stored in `%APPDATA%\barometer\config.toml`,
-which can also be edited by hand; the names match the original mod's settings.
-A value that can't be used falls back to its default, and the settings window
-keeps a copy of such a file before it saves over it.
+![The settings, with a live preview of the widget at the top](docs/settings.png)
+
+![The Appearance page with its themes](docs/appearance.png)
+
+**[The guide](docs/help.md)** has the rest: what each reading needs, alerts, profiles,
+links to other programs, and what to try if something doesn't work.
 
 ### CPU temperature
 
-Windows itself has no reliable CPU temperature, so the widget may show `--°C`.
-With [HWiNFO](https://www.hwinfo.com) running and its **Shared Memory Support**
-turned on, barometer finds the temperature there. The GPU temperature needs
-nothing extra.
-
-### Options
-
-| Option | |
-|---|---|
-| `--settings` | Open only the settings window |
-| `--config FILE` | Use another settings file |
-| `--readings [COUNT]` | Print sensor readings instead of showing the widget |
-| `--verbose` | Print what the widget is doing |
-| `--version` | Print the version |
+On most PCs Windows doesn't tell apps how hot the processor is, so the widget shows
+`--°C`. Rest the pointer on it and it says why. It finds the temperature by itself
+while one of these programs runs: [HWiNFO](https://www.hwinfo.com) (with **Shared
+Memory Support** turned on),
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
+(with its web server), [Core Temp](https://www.alcpu.com/CoreTemp/),
+[AIDA64](https://www.aida64.com) or
+[MSI Afterburner](https://www.msi.com/Landing/afterburner). The temperature of the
+graphics card needs nothing extra.
 
 ## Moving the widget
 
-Choose **Move widget** in the tray menu, **Move it now** in the settings, or press
-a hotkey you set there. Then drag the widget to any free place on any taskbar, or
-use the keyboard.
+Choose **Move the widget** in the menu. Then drag it to any free place on any
+taskbar, or use the keyboard:
 
 ![The widget with a blue frame while it is being moved, and a note that lists the keys](docs/moving.png)
 
@@ -94,38 +113,50 @@ use the keyboard.
 | Esc, or a right-click | Cancel |
 
 Dropped right before the Start button, after the app buttons or beside the
-notification area, it stays next to that when it moves. The settings offer the
-same places:
+notification area, it stays next to that when it moves. It can also leave the taskbar
+and float above other windows.
 
 ![The Position page of the settings](docs/settings-position.png)
 
-- **Several monitors:** the widget can be on one taskbar or on all of them, and it
-  remembers a place for each monitor. If its monitor is unplugged, it waits on the
+- **Several monitors:** the widget can be on one taskbar or on all of them, and each
+  can have its own place and settings. If its monitor is unplugged, it waits on the
   main one and returns later.
-- **No room:** it first shrinks, then uses a smaller layout, and at last shows only
-  CPU and GPU. If nothing fits, it hides, and the tray icon and the settings say so.
-- **Taskbar at the left or right:** the readings are stacked in a column that fits
-  the taskbar's width, with or without labels:
+- **No room:** it first shrinks, then uses a smaller layout. If nothing fits, it
+  hides, and its icon and the settings say so.
+
+  ![The four layouts: full with network speed, without graphs, compact in two rows, and compact in one row](docs/layouts.png)
+
+- **Width:** any number of pixels, just as wide as what it shows, or as wide as the
+  clock and tray icons, for a taskbar with centered apps.
+- **Taskbar at the left or right:** the readings are stacked in a column.
 
   ![A narrow and a wide column of readings](docs/side.png)
 
-Places are stored in `%APPDATA%\barometer\config.positions.toml`. Changing the
-place or distance in the settings replaces them.
+## For scripts and other programs
 
-## Width
+```
+barometer --get cpuUse                 one reading
+barometer --json                       all of them
+barometer --do toggle                  hide or show the widget
+barometer --set preferredLayout=full   change a setting
+barometer --list                       what can be read and done
+barometer --help                       everything else
+```
 
-The **Position** page has three ways to decide how wide the widget is:
+The **Links** page has addresses for OBS, Stream Deck, Home Assistant, Prometheus and
+a page for your phone. All of that is off until you turn it on.
 
-- **Set it here:** any width from 0 to 800. As it gets narrower, the widget leaves
-  out the graphs, then memory sizes, then RAM and VRAM, then temperatures and at last
-  the names. At 0 it is hidden.
-- **Fit what it shows:** no wider than the text needs, with graphs as long as you
-  like.
-- **Match the clock and tray icons:** as wide as they are, for a taskbar with centred
-  apps, or a little wider or narrower than that. This works on each monitor by
-  itself: where there is only a clock, the widget shows just CPU and GPU.
+## What has been tested
 
-The space between the columns and at both ends can be changed too.
+On real hardware only on one laptop so far: Windows 11 26H2, Intel Core i9 and NVIDIA
+GeForce RTX 50, with three monitors at 100% and 125%. Tests on GitHub's machines also
+start it on other versions of Windows.
+
+**Not tested with the real thing:** sensors of the programs above, OpenRGB and
+Discord, graphics cards by AMD and Intel Arc, external graphics cards, HDR, touch,
+Remote Desktop, and programs that replace the taskbar. Taskbars at the top and sides
+were only tested with stand-ins. If you have one of these, please
+[say how it went](../../issues/new?template=tested.yml).
 
 ## Building
 
@@ -135,7 +166,8 @@ With [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
 cargo build --release
 ```
 
-The program is then in `target\release`.
+The program is then in `target\release`. [CONTRIBUTING.md](CONTRIBUTING.md) explains
+how the code is organized and tested.
 
 ## Differences from the mod
 
@@ -145,9 +177,8 @@ The program is then in `target\release`.
 - Taskbar Styler themes are not supported.
 - While moving the widget, clicking elsewhere keeps the new place. The mod discards
   it.
-- The width can go below 330. The **Place** setting, the other ways to set the width,
-  the spacing and the column for taskbars at the side are new.
-- The interface is in English only.
+- The settings file uses the names of the mod's settings, so the values can be copied
+  over. Everything that the mod doesn't have is new.
 
 ## Credits
 
@@ -158,7 +189,7 @@ The program is then in `target\release`.
   temperature technique used by the original mod.
 
 barometer is an independent project. It is not affiliated with Windhawk or the
-authors above.
+authors above, nor with any other program or company named here.
 
 ## Licence
 
