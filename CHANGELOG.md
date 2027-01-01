@@ -3,9 +3,7 @@
 What changed in each version of barometer. The settings app shows the part about
 the version you have, under **Updates**.
 
-## 0.3.0
-
-Not released yet.
+## 0.3.0 (2027-01-01)
 
 - **Your own layout:** choose which readings to show, in what order and how: as
   text, graphs, bars, rings or dials.
@@ -30,7 +28,7 @@ Not released yet.
 - **Commands** for scripts: read values, change settings, or let the widget do
   something.
 
-## 0.2.0
+## 0.2.0 (2026-12-27)
 
 - **Updates:** **Check for updates** looks for a newer version on GitHub, and
   **Update now** installs it and restarts barometer.
@@ -42,7 +40,7 @@ Not released yet.
 - With very little room on the taskbar, the widget shows only CPU and GPU instead
   of hiding.
 
-## 0.1.0
+## 0.1.0 (2026-12-27)
 
 - The first release: CPU, GPU, RAM and VRAM on the Windows 11 taskbar, without
   Windhawk.
