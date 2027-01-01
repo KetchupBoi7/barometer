@@ -37,7 +37,18 @@ const FEED: &str = match option_env!("BAROMETER_FEED") {
 };
 /// The public half of the key that signs releases: 128 hexadecimal digits.
 /// Built without one, the checksum that GitHub gives has to do.
-const KEY: Option<&str> = option_env!("BAROMETER_UPDATE_KEY");
+const KEY: Option<&str> = match option_env!("BAROMETER_UPDATE_KEY") {
+    // Empty is what GitHub gives for a variable that nobody set. Any other
+    // length would let everything through.
+    Some(key) if !key.is_empty() => {
+        assert!(
+            key.len() == 128,
+            "BAROMETER_UPDATE_KEY has the wrong length"
+        );
+        Some(key)
+    }
+    _ => None,
+};
 const PAGE: PCWSTR = w!("https://github.com/KetchupBoi7/barometer/releases");
 pub const FILE: &str = if cfg!(target_arch = "aarch64") {
     "barometer-arm64.exe"
@@ -143,13 +154,20 @@ fn read_release(release: &JsonObject) -> Option<Release> {
     let date = json::text(release, "published_at").unwrap_or_default();
     Some(Release {
         version: Version::parse(&json::text(release, "tag_name")?)?,
-        notes: json::text(release, "body").unwrap_or_default(),
+        notes: news(&json::text(release, "body").unwrap_or_default()).into(),
         date: date.chars().take(10).collect(),
         url: address(file)?,
         size,
         sha256: read_hash(json::text(file, "digest")?.strip_prefix("sha256:")?)?,
         signature: named(&format!("{FILE}.sig")).and_then(address),
     })
+}
+
+/// The notes of a release without what only matters on GitHub, such as how to
+/// install it.
+fn news(notes: &str) -> &str {
+    let end = notes.find("<!-- more -->").unwrap_or(notes.len());
+    notes[..end].trim()
 }
 
 fn read_hash(text: &str) -> Option<[u8; 32]> {
@@ -623,6 +641,12 @@ mod tests {
 
     /// Signs with a key made just for this and checks that.
     #[test]
+    fn leaves_out_how_to_install_it() {
+        assert_eq!(news("- New\n\n<!-- more -->\n## Installing"), "- New");
+        assert_eq!(news("All of it"), "All of it");
+    }
+
+    #[test]
     fn checks_signatures() {
         let hash = sha256(b"abc").unwrap();
         let (key, signature) = unsafe {
@@ -648,6 +672,14 @@ mod tests {
         assert!(!is_signed(&hash, &other, &key));
         assert_eq!(read_hex("0aFF"), Some(vec![10, 255]));
         assert_eq!((read_hex("0"), read_hex("0g")), (None, None));
+        // Something that scripts/update-key.ps1 signed, as its key and name.
+        if let Ok(signed) = std::env::var("BAROMETER_SIGNED") {
+            let (key, file) = signed.split_once('|').unwrap();
+            let hash = sha256(&std::fs::read(file).unwrap()).unwrap();
+            let signature = std::fs::read_to_string(format!("{file}.sig")).unwrap();
+            let (key, signature) = (read_hex(key).unwrap(), read_hex(&signature).unwrap());
+            assert!(is_signed(&hash, &signature, &key));
+        }
     }
 
     /// Needs the internet, so only when asked for:

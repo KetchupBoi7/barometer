@@ -1,0 +1,4 @@
+# The same line ends everywhere. Some of these files end up in the program, and
+# the same code should always give the same file.
+* text=auto eol=lf
+*.png binary
