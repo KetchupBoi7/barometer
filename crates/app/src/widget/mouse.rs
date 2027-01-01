@@ -18,7 +18,7 @@ use barometer_core::positions::Floating;
 use barometer_core::settings::{Background, Scroll, Settings, WidthMode};
 
 use super::mover::{dropped, floating_place, share_down};
-use super::{with_widget, Ground, Notify, Widget, CLICK, HOVER, RELOAD};
+use super::{with_pointer, with_widget, Ground, Notify, Widget, CLICK, HOVER, RELOAD};
 use crate::monitors::distance;
 use crate::sensors::pc;
 use crate::{log, note, store};
@@ -184,8 +184,7 @@ pub unsafe extern "system" fn view_proc(
         WM_CAPTURECHANGED => Input::Lost,
         _ => return DefWindowProcW(window, message, w, l),
     };
-    with_widget(|widget| widget.mouse_input(window, input));
-    LRESULT(0)
+    with_pointer(window, message, |widget| widget.mouse_input(window, input))
 }
 
 impl Widget {

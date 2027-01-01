@@ -19,7 +19,7 @@ use barometer_core::positions::{Dropped, Floating, Positions};
 use barometer_core::settings::{Place, Settings};
 
 use super::view::Fade;
-use super::{show_surface, with_widget, Ground, Notify, View, Widget, CONTROL, MOVE_LEFT};
+use super::{show_surface, with_pointer, Ground, Notify, View, Widget, CONTROL, MOVE_LEFT};
 use crate::monitors::{distance, Monitor};
 use crate::render::{Around, Backdrop};
 use crate::taskbar::{self, Geometry};
@@ -130,8 +130,7 @@ pub unsafe extern "system" fn frame_proc(
         }
         _ => return DefWindowProcW(window, message, w, l),
     };
-    with_widget(|widget| widget.move_input(input));
-    LRESULT(0)
+    with_pointer(window, message, |widget| widget.move_input(input))
 }
 
 impl Widget {

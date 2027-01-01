@@ -645,6 +645,20 @@ fn with_widget(action: impl FnOnce(&mut Widget) -> Result<()>) -> bool {
     })
 }
 
+/// The same for a message about the pointer. Windows can report in the middle of
+/// handling another one that somebody else has the pointer now. That has to wait
+/// for its turn: otherwise the widget would stay with the pointer.
+unsafe fn with_pointer(
+    window: HWND,
+    message: u32,
+    action: impl FnOnce(&mut Widget) -> Result<()>,
+) -> LRESULT {
+    if !with_widget(action) && message == WM_CAPTURECHANGED {
+        let _ = PostMessageW(Some(window), message, WPARAM(0), LPARAM(0));
+    }
+    LRESULT(0)
+}
+
 /// Something in Explorer moved. If it was on a taskbar in use, look again.
 unsafe extern "system" fn taskbar_event(
     _: HWINEVENTHOOK,
@@ -1631,5 +1645,47 @@ mod tests {
             assert!(!send(text, kind), "{text}");
         }
         assert!(orders.try_recv().is_err());
+    }
+
+    #[test]
+    fn hears_later_that_somebody_else_has_the_pointer() {
+        let (class, hidden) = (w!("STATIC"), Some(HWND_MESSAGE));
+        let style = WINDOW_STYLE::default();
+        let window = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                class,
+                None,
+                style,
+                0,
+                0,
+                0,
+                0,
+                hidden,
+                None,
+                None,
+                None,
+            )
+        };
+        let window = window.unwrap();
+        let waits = |message| {
+            let mut found = MSG::default();
+            unsafe { PeekMessageW(&mut found, Some(window), message, message, PM_REMOVE) }.as_bool()
+        };
+        let send = |procedure: unsafe extern "system" fn(_, _, _, _) -> _, message| {
+            unsafe { procedure(window, message, WPARAM(0), LPARAM(0)) };
+        };
+        for procedure in [mouse::view_proc, mover::frame_proc] {
+            send(procedure, WM_CAPTURECHANGED);
+            assert!(!waits(WM_CAPTURECHANGED), "there is time for it");
+            WIDGET.with_borrow_mut(|_| {
+                send(procedure, WM_CAPTURECHANGED);
+                send(procedure, WM_MOUSEMOVE);
+            });
+            assert!(waits(WM_CAPTURECHANGED));
+            assert!(!waits(WM_CAPTURECHANGED), "only once");
+            assert!(!waits(WM_MOUSEMOVE), "the next one comes soon");
+        }
+        unsafe { DestroyWindow(window) }.unwrap();
     }
 }
