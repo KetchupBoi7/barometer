@@ -14,7 +14,8 @@ use crate::clock;
 /// Started with `--verbose`: tells everything, in the terminal.
 pub static VERBOSE: AtomicBool = AtomicBool::new(false);
 
-static FILE: Mutex<Option<File>> = Mutex::new(None);
+/// With the settings that it belongs to.
+static FILE: Mutex<Option<(PathBuf, File)>> = Mutex::new(None);
 
 /// When it gets longer than this, it starts again. The one before is kept.
 const LONGEST: u64 = 256 * 1024;
@@ -60,11 +61,12 @@ pub fn keep(config: &Path, on: bool) {
     let mut file = FILE.lock().unwrap_or_else(PoisonError::into_inner);
     if !on {
         *file = None;
-        return;
+    } else if file.is_none() {
+        *file = open(config);
     }
-    if file.is_some() {
-        return;
-    }
+}
+
+fn open(config: &Path) -> Option<(PathBuf, File)> {
     let path = path(config);
     if std::fs::metadata(&path).is_ok_and(|about| about.len() > LONGEST) {
         let _ = std::fs::rename(&path, older_path(config));
@@ -72,7 +74,8 @@ pub fn keep(config: &Path, on: bool) {
     if let Some(folder) = path.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    *file = OpenOptions::new().create(true).append(true).open(path).ok();
+    let file = OpenOptions::new().create(true).append(true).open(path);
+    Some((config.into(), file.ok()?))
 }
 
 pub fn write(text: &str) {
@@ -80,9 +83,15 @@ pub fn write(text: &str) {
         tell(format_args!("{text}"));
     }
     // Not even a crash while writing may cause another one.
-    let mut file = FILE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(file) = file.as_mut() {
-        let _ = writeln!(file, "{} {text}", clock::now());
+    let mut kept = FILE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((config, file)) = kept.as_mut() else {
+        return;
+    };
+    let _ = writeln!(file, "{} {text}", clock::now());
+    if file.metadata().is_ok_and(|about| about.len() > LONGEST) {
+        let config = std::mem::take(config);
+        *kept = None;
+        *kept = open(&config);
     }
 }
 
@@ -108,9 +117,21 @@ mod tests {
         }
         keep(&config, false);
         note!("nobody hears this");
-        let latest = latest(&config, 2);
-        assert_eq!(latest.lines().count(), 2);
-        assert!(latest.ends_with("line 4"), "{latest}");
+        let read = latest(&config, 2);
+        assert_eq!(read.lines().count(), 2);
+        assert!(read.ends_with("line 4"), "{read}");
+
+        // It starts again in time, also without a new start of the program.
+        keep(&config, true);
+        let long = "a".repeat(LONGEST as usize / 10);
+        for number in 0..25 {
+            note!("{long} {number}");
+        }
+        keep(&config, false);
+        let size = |path: PathBuf| std::fs::metadata(path).unwrap().len();
+        assert!(size(path(&config)) < LONGEST);
+        assert!((LONGEST..LONGEST * 5 / 4).contains(&size(older_path(&config))));
+        assert!(latest(&config, 1).ends_with(" 24"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
