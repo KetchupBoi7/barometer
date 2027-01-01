@@ -138,7 +138,16 @@ pub fn run(config: PathBuf, page: Option<String>) -> Result<(), String> {
             Ok(Box::new(Window::new(start, &creation.egui_ctx)))
         }),
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| match error {
+        // Some virtual machines and remote connections have nothing like it.
+        eframe::Error::Glutin(_)
+        | eframe::Error::NoGlutinConfigs(..)
+        | eframe::Error::OpenGL(_) => fill(
+            tr("This window needs OpenGL 2, which Windows' own graphics drivers don't have. The driver from the maker of the graphics card brings it. Until then, the settings can be changed in {}"),
+            &[&config.display().to_string()],
+        ),
+        other => other.to_string(),
+    })?;
     if updated.load(Ordering::Relaxed) {
         update::restart(&program, &config).map_err(|error| {
             let problem = tr("The new version could not be started: {}");

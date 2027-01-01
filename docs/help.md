@@ -270,6 +270,9 @@ folder. **Portable copy** on the **App** page makes one.
   one. The one on the taskbar isn't.
 - **Frames per second** come from RivaTuner, which draws into the game and has its own
   rules about anti-cheat.
+- **The settings need OpenGL 2**, which some virtual machines and Remote Desktop
+  connections don't have. The widget works without it, and the settings can be changed
+  in `config.toml` or with `barometer --set`.
 - **Remote Desktop:** Windows gives each connection its own graphics, so the readings of
   the graphics card can be missing there.
 - **After a game in exclusive full screen** the widget can take a second to return.

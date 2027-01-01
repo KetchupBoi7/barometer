@@ -1599,6 +1599,8 @@ This PC has no {}.
 На цьому ПК немає {}.
 This version isn't signed by barometer. Nothing was changed.
 Ця версія не підписана barometer. Нічого не змінено.
+This window needs OpenGL 2, which Windows' own graphics drivers don't have. The driver from the maker of the graphics card brings it. Until then, the settings can be changed in {}
+Цьому вікну потрібен OpenGL 2, якого немає у власних графічних драйверах Windows. Він є в драйвері від виробника відеокарти. До того часу налаштування можна змінювати у файлі {}
 Thu
 Чт
 Time since the last restart
