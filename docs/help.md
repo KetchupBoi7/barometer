@@ -238,8 +238,8 @@ In `%APPDATA%\barometer`, or beside the program in a portable copy:
 
 A setting that can't be used falls back to its default, and barometer keeps a copy of
 such a file before it saves over it. With a mistake that makes the whole file
-unreadable, such as a missing quotation mark, a message names the line. Until it is
-right, the widget goes on as before and nothing else changes the file.
+unreadable, such as a missing quotation mark, a message names the line, and everything
+goes on as before until it is right.
 
 **Portable:** a file called `barometer.toml` next to the program is used instead of the
 folder. **Portable copy** on the **App** page makes one.

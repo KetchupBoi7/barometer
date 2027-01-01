@@ -543,6 +543,35 @@ fn takes_over_what_others_change() {
 }
 
 #[test]
+fn a_typo_from_outside_costs_nothing() {
+    let mut screen = english("typo", USUAL, "width = 500\nfontSize = 14");
+    let (path, ctx) = (screen.window.path.clone(), screen.ctx.clone());
+    let mut edit = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        std::thread::sleep(LOOK_AGAIN);
+        screen.window.look_at_file(&ctx);
+        screen.settle();
+        let settings = &screen.window.settings;
+        let told = screen.has("Parts of the settings file could not be used");
+        (settings.width, settings.font_size, told)
+    };
+    assert_eq!(
+        edit("language = \"english\"\nwidth = \"400"),
+        (500, 14, true)
+    );
+    // It is right again, or something else replaced it.
+    assert_eq!(
+        edit("language = \"english\"\nwidth = 400"),
+        (400, 11, false)
+    );
+    assert_eq!(
+        edit("language = \"english\"\nwidth = 300\nmystery = 1"),
+        (300, 11, true)
+    );
+    assert!(screen.window.needs_backup);
+}
+
+#[test]
 fn keeps_a_broken_file_before_replacing_it() {
     let broken = "width = \"wide\"\nleftOffset = 77\n";
     let mut screen = english("broken", USUAL, broken);

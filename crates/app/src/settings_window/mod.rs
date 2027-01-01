@@ -415,19 +415,26 @@ impl Window {
         }
     }
 
-    /// Takes over what the widget, its menu or a command changed meanwhile.
+    /// Takes over what the widget, its menu, a command or an editor changed
+    /// meanwhile.
     fn look_at_file(&mut self, ctx: &Context) {
         if self.looked.elapsed() < LOOK_AGAIN {
             return;
         }
         self.looked = Instant::now();
         let changed = changed_at(&self.path);
-        if self.unsaved_since.is_some() || self.needs_backup || changed == self.saved.1 {
+        if self.unsaved_since.is_some() || changed == self.saved.1 {
             return;
         }
-        let (config, _) = store::load(&self.path);
+        let unreadable = store::mistake(&self.path).is_some();
+        let (config, problems) = store::load(&self.path);
         self.saved.1 = changed;
-        if config != self.saved.0 {
+        if self.needs_backup || !problems.is_empty() {
+            self.needs_backup = !problems.is_empty();
+            self.problems = problems;
+        }
+        // With a slip of the pen in the file, these settings are better than none.
+        if !unreadable && config != self.saved.0 {
             self.done.push(std::mem::replace(&mut self.saved.0, config));
             self.undone.clear();
             self.config = self.saved.0.clone();
