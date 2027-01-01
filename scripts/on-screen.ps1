@@ -226,6 +226,7 @@ function Use-Mouse {
     Move-To $at.X $at.Y; Move-To ($at.X + 3) $at.Y
     $panel = Wait-For { Get-Mine 'BarometerPanel' } 4
     Check 'resting the pointer shows details' ($null -ne $panel) "$panel"
+    Start-Sleep -Milliseconds 500 # Until it has appeared.
     if ($panel) { Save-Picture 'hover' $panel.Area 6 }
     & $middle
     Check 'and leaving hides them' ($null -ne (Wait-For { if (-not (Get-Mine 'BarometerPanel')) { 'hidden' } } 4))
@@ -269,6 +270,7 @@ function Use-Mouse {
     # While Windows 11 shows its own menu, it tells others that nothing else is there.
     $tray = [Screen]::Of(0) | Where-Object { $_.Class -eq 'TrayNotifyWnd' -and $_.Visible } | Select-Object -First 1
     if ($tray) {
+        Start-Sleep -Milliseconds 700
         $before = Get-Place
         Move-To ($tray.Area.Left - 3) $before.Y; Push 8 16; Start-Sleep -Milliseconds 2600
         $area = $taskbar.Area; $area.Top -= 200
