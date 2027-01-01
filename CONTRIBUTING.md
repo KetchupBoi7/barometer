@@ -47,7 +47,8 @@ GitHub runs the same, and then uses the program on several versions of Windows w
 | `crates/app/src/settings_window` | The settings, a separate process with one file per page |
 | `crates/app/src/links` | The web page, lights and Discord |
 | `crates/app/src/update.rs` | Updates |
-| `scripts` | For releases, packages and the tests on a real desktop |
+| `scripts` | For releases, packages, pictures and the tests on a real desktop |
+| `docs` | The guide, and `index.html`, a page about barometer for GitHub Pages |
 
 Some facts that are hard to find out again:
 
@@ -81,8 +82,13 @@ $env:BAROMETER_PAGES = "content,alerts"
 cargo test -p barometer pictures
 ```
 
-With the same folder set, `cargo test -p barometer draws_` makes the README's pictures of
-the looks and the details.
+With the same folder set, `cargo test -p barometer draws_` makes the pictures of the
+looks and the details, and each step of the demo at the top of the README. None of them
+are packed. `scripts/pictures.py` packs them, and joins the steps of the demo:
+
+```
+python scripts/pictures.py docs/demo.png pictures/demo-??.png
+```
 
 ### Translating
 

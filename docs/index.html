@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>barometer, a taskbar widget for Windows 11</title>
+<meta name="description" content="Processor, graphics card, memory and temperatures on the Windows 11 taskbar. Free, open source, one small file.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="barometer">
+<meta property="og:description" content="What your PC is doing, on the Windows 11 taskbar">
+<meta property="og:image" content="https://ketchupboi7.github.io/barometer/looks.png">
+<link rel="icon" href="icon.png">
+<style>
+/* A weather chart by day, and the same one by night. */
+:root {
+  --sea: #d6e4ec;
+  --paper: #f4f8fa;
+  --ink: #10263f;
+  --soft: #465d75;
+  --isobar: #7fa3c2;
+  --cold: #1b5bb8;
+  --on-cold: #ffffff;
+  --warm: #b93222;
+  --taskbar: #1c1c1c;
+  --instrument: "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sea: #14273f;
+    --paper: #0e1c2f;
+    --ink: #e9f1f8;
+    --soft: #a9bccf;
+    --isobar: #3b5d80;
+    --cold: #93bbff;
+    --on-cold: #0c1b30;
+    --warm: #ff9384;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+img { display: block; max-width: 100%; height: auto; }
+a { color: var(--cold); text-underline-offset: 0.18em; }
+:focus-visible { outline: 3px solid var(--cold); outline-offset: 3px; border-radius: 2px; }
+h1, h2, h3, .brand, .chart text { font-family: var(--instrument); }
+h1, h2, h3 { margin: 0; line-height: 1.08; text-wrap: balance; }
+h1 { font-size: clamp(2.5rem, 5.4vw, 4.5rem); font-weight: 650; max-width: 10em; letter-spacing: -0.012em; }
+h2 { font-size: clamp(1.9rem, 3.4vw, 2.75rem); font-weight: 600; max-width: 18em; }
+h3 { font-size: 1.375rem; font-weight: 600; }
+p { margin: 0.75rem 0 0; max-width: 34em; text-wrap: pretty; }
+
+/* The first screen is a desktop: the chart is its wallpaper, and the widget runs
+   on the taskbar below. */
+.desktop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: min(100vh, 52rem);
+  background: var(--sea);
+  overflow: hidden;
+}
+.chart { position: absolute; inset: 0; width: 100%; height: 100%; }
+.chart path { fill: none; stroke: var(--isobar); stroke-width: 1.6; }
+.chart text {
+  fill: var(--soft); font-size: 15px; text-anchor: middle;
+  stroke: var(--sea); stroke-width: 9px; paint-order: stroke;
+}
+.chart .low { fill: var(--warm); font-size: 54px; font-weight: 700; }
+.bar, .intro, main > section, footer { width: min(100% - 3rem, 70rem); margin-inline: auto; }
+.bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.75rem; padding-top: 1.25rem; }
+.brand { display: flex; align-items: center; gap: 0.6rem; margin-right: auto; font-size: 1.375rem; font-weight: 600; }
+.bar a { color: var(--ink); }
+nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; }
+.intro { position: relative; margin-block: auto; padding-block: 3rem; }
+.intro p { font-size: 1.25rem; line-height: 1.5; max-width: 27em; margin-top: 1.25rem; }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; margin-top: 2rem; }
+.button {
+  padding: 0.7rem 1.25rem; border-radius: 4px;
+  background: var(--cold); color: var(--on-cold);
+  font-weight: 600; text-decoration: none;
+}
+.button:hover { background: color-mix(in srgb, var(--cold) 86%, var(--ink)); }
+.taskbar { position: relative; background: var(--taskbar); }
+/* Its own space at the left ends where the text above begins. */
+.taskbar img { width: 600px; margin-left: calc(max(1.5rem, (100% - 70rem) / 2) - 10px); }
+
+main > section { padding-block: clamp(3.5rem, 8vw, 6.5rem) 0; }
+.strip { margin-top: 2.25rem; overflow-x: auto; }
+.strip img { width: 900px; }
+.ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3rem clamp(2rem, 7vw, 6rem); align-items: center; }
+.ask > div > * + h3 { margin-top: 2.25rem; }
+.ask > div > h2 + h3 { margin-top: 2rem; }
+.settings img { margin-top: 2.25rem; border-radius: 8px; }
+.start { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 3rem clamp(2rem, 7vw, 6rem); align-items: start; }
+ol { margin: 1.25rem 0 0; padding-left: 1.4rem; max-width: 34em; }
+li { padding-left: 0.4rem; }
+li + li { margin-top: 0.9rem; }
+li::marker { font-family: var(--instrument); font-weight: 600; color: var(--cold); }
+pre { margin: 0.75rem 0 0; padding: 0.9rem 1rem; border-radius: 4px; background: var(--taskbar); color: #f2f2f2; font: 0.875rem/1.5 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Like the plate at the back of an instrument. */
+.plate { border: 2px solid var(--ink); border-radius: 10px; padding: 1.25rem 1.5rem; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.55rem 1.5rem; margin: 1rem 0 0; }
+dt { color: var(--soft); }
+dd { margin: 0; font-weight: 600; }
+footer { padding-block: clamp(3.5rem, 8vw, 6rem) 3rem; color: var(--soft); font-size: 0.9375rem; }
+@media (max-width: 52rem) {
+  .ask, .start { grid-template-columns: minmax(0, 1fr); }
+  /* The text lies above the lines, so they step back. */
+  .chart { opacity: 0.6; }
+  .chart text { display: none; }
+  .taskbar { overflow: hidden; }
+  .taskbar img { width: 29rem; max-width: none; margin-left: 1rem; }
+  /* As large as on the taskbar. It can be moved sideways. */
+  .strip { margin-right: -1.5rem; }
+  .strip img { width: 600px; max-width: none; }
+}
+</style>
+</head>
+<body>
+<div class="desktop">
+  <svg class="chart" viewBox="0 0 1600 720" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+    <path d="M1272 286Q1280 281 1288 278Q1296 275 1304 273Q1312 272 1320 272Q1328 272 1336 274Q1344 276 1352 281Q1360 285 1361 286Q1362 288 1368 296Q1374 304 1376 312Q1377 320 1377 328Q1376 336 1372 344Q1369 352 1362 360Q1356 368 1350 372Q1344 377 1338 380Q1332 384 1322 387Q1312 390 1304 391Q1296 391 1288 390Q1280 390 1271 387Q1263 384 1254 376Q1245 368 1242 360Q1239 352 1238 344Q1238 336 1240 328Q1242 320 1247 312Q1252 304 1258 298Q1264 292 1272 286ZM1272 257Q1280 254 1288 251Q1296 249 1304 248Q1312 246 1320 246Q1328 246 1336 247Q1344 248 1352 250Q1360 252 1368 256Q1376 260 1383 266Q1390 272 1396 280Q1401 288 1404 296Q1407 304 1408 312Q1408 320 1407 328Q1406 336 1403 344Q1401 352 1396 360Q1392 368 1384 377Q1376 385 1368 392Q1360 398 1352 402Q1344 406 1336 409Q1328 413 1320 415Q1312 417 1304 417Q1296 418 1288 418Q1280 418 1272 416Q1264 415 1256 411Q1248 408 1240 403Q1232 398 1225 391Q1219 384 1215 376Q1211 368 1209 360Q1207 352 1208 344Q1208 336 1210 328Q1211 320 1215 312Q1219 304 1225 296Q1230 288 1239 280Q1247 272 1255 266Q1264 261 1272 257ZM1256 242Q1264 238 1272 235Q1280 232 1288 230Q1296 227 1304 226Q1312 225 1320 224Q1328 224 1336 224Q1344 225 1352 226Q1360 228 1368 230Q1376 233 1383 236Q1390 240 1399 246Q1408 253 1415 262Q1423 272 1426 280Q1430 288 1432 296Q1434 304 1434 312Q1434 320 1433 328Q1432 336 1429 344Q1427 352 1423 360Q1419 368 1414 376Q1408 384 1400 392Q1392 401 1382 408Q1372 416 1366 419Q1360 422 1349 427Q1338 432 1325 435Q1312 438 1304 439Q1296 440 1288 440Q1280 440 1272 439Q1264 438 1256 436Q1248 434 1240 431Q1232 428 1222 422Q1213 416 1206 408Q1198 400 1194 392Q1189 384 1186 376Q1184 368 1183 360Q1182 352 1183 342Q1184 332 1185 326Q1186 320 1190 312Q1193 304 1198 296Q1202 288 1209 279Q1216 271 1225 263Q1234 256 1241 251Q1248 246 1256 242ZM1280 212Q1296 208 1304 206Q1312 205 1320 204Q1328 204 1336 204Q1344 204 1352 205Q1360 206 1368 208Q1376 210 1384 213Q1392 216 1399 220Q1406 224 1417 232Q1427 240 1434 248Q1441 256 1445 264Q1450 272 1453 280Q1455 288 1457 296Q1458 304 1458 312Q1458 320 1457 328Q1456 336 1453 344Q1451 352 1445 363Q1440 375 1437 379Q1434 384 1428 392Q1422 400 1414 408Q1405 416 1398 421Q1392 426 1384 431Q1376 436 1364 442Q1352 448 1340 452Q1328 456 1312 458Q1296 461 1288 461Q1280 461 1272 460Q1264 460 1256 458Q1248 457 1240 454Q1232 452 1224 448Q1216 445 1206 438Q1196 432 1189 424Q1181 416 1176 408Q1170 400 1169 396Q1168 393 1166 388Q1164 384 1162 376Q1160 368 1160 360Q1159 352 1160 344Q1160 336 1162 328Q1164 320 1167 312Q1169 304 1174 296Q1178 288 1183 280Q1189 272 1196 264Q1204 256 1210 250Q1216 245 1224 239Q1232 234 1240 229Q1248 224 1256 221Q1264 217 1280 212ZM1280 193Q1296 188 1312 187Q1328 185 1336 185Q1344 185 1352 185Q1360 186 1368 188Q1376 189 1384 191Q1392 194 1400 197Q1408 200 1416 204Q1424 209 1433 216Q1443 224 1450 232Q1458 240 1463 248Q1468 256 1472 264Q1475 272 1477 280Q1479 288 1480 296Q1481 304 1481 312Q1481 320 1480 328Q1479 336 1477 344Q1474 352 1471 360Q1468 368 1462 378Q1456 389 1452 394Q1448 400 1441 408Q1434 416 1429 421Q1424 426 1416 432Q1408 439 1400 444Q1392 450 1384 454Q1376 458 1360 465Q1344 471 1328 475Q1312 479 1296 480Q1280 481 1264 480Q1248 478 1240 476Q1232 474 1224 472Q1216 469 1208 465Q1200 461 1192 456Q1184 450 1176 443Q1168 435 1160 425Q1153 416 1149 408Q1145 400 1143 392Q1140 384 1139 376Q1138 368 1137 360Q1137 352 1138 344Q1138 336 1140 328Q1142 320 1144 312Q1147 304 1151 296Q1155 288 1160 280Q1164 272 1171 264Q1177 256 1188 245Q1200 234 1206 229Q1213 224 1222 218Q1232 212 1240 208Q1248 204 1256 201Q1264 197 1280 193ZM1264 178Q1280 173 1296 170Q1312 167 1328 166Q1344 165 1352 166Q1360 166 1376 169Q1392 172 1400 175Q1408 178 1416 181Q1424 185 1432 189Q1440 194 1448 199Q1456 205 1465 214Q1474 224 1480 232Q1486 240 1490 248Q1494 256 1497 264Q1500 272 1502 280Q1504 288 1504 296Q1505 304 1505 312Q1505 320 1503 328Q1502 336 1500 344Q1498 352 1495 360Q1492 368 1488 376Q1484 384 1479 392Q1474 400 1468 408Q1462 416 1451 427Q1440 439 1432 446Q1424 452 1415 458Q1407 464 1391 472Q1376 480 1368 483Q1360 487 1344 491Q1329 496 1320 497Q1312 499 1296 500Q1280 502 1264 501Q1248 500 1232 496Q1216 492 1208 489Q1200 486 1193 483Q1187 480 1175 472Q1164 464 1156 456Q1148 448 1142 440Q1136 432 1132 424Q1127 416 1124 408Q1121 400 1119 392Q1117 384 1116 376Q1115 368 1115 360Q1115 352 1116 344Q1117 336 1118 328Q1120 320 1122 312Q1125 304 1128 296Q1132 288 1136 280Q1141 272 1146 264Q1152 256 1160 246Q1168 237 1175 230Q1182 224 1193 216Q1203 208 1217 199Q1232 191 1240 187Q1248 184 1264 178ZM1248 163Q1264 157 1272 155Q1280 153 1296 150Q1312 147 1328 146Q1344 145 1352 145Q1360 146 1376 148Q1392 151 1400 153Q1408 155 1416 158Q1424 161 1432 165Q1440 168 1448 173Q1456 178 1465 185Q1474 192 1483 200Q1491 208 1498 216Q1504 224 1509 232Q1514 240 1518 248Q1521 256 1524 264Q1526 272 1528 280Q1529 288 1530 296Q1530 304 1530 312Q1529 320 1528 328Q1527 336 1525 344Q1523 352 1517 368Q1510 384 1506 392Q1501 400 1496 408Q1490 416 1484 424Q1478 432 1470 440Q1462 448 1453 456Q1444 464 1434 471Q1424 478 1408 487Q1392 496 1384 500Q1376 503 1363 507Q1351 512 1339 515Q1328 518 1320 519Q1312 521 1304 522Q1296 523 1280 523Q1264 523 1248 522Q1232 520 1224 518Q1216 516 1200 511Q1184 505 1176 500Q1168 496 1160 490Q1152 485 1140 474Q1129 464 1123 456Q1118 448 1113 440Q1109 432 1105 424Q1102 416 1099 408Q1097 400 1095 392Q1094 384 1093 376Q1092 368 1093 352Q1094 336 1096 328Q1097 320 1100 312Q1102 304 1105 296Q1108 288 1112 280Q1117 272 1122 264Q1127 256 1133 248Q1139 240 1145 232Q1152 225 1160 218Q1168 210 1176 204Q1184 198 1200 188Q1216 178 1224 174Q1232 170 1248 163ZM1296 128Q1312 125 1320 124Q1328 123 1344 123Q1360 123 1368 124Q1376 125 1392 128Q1408 132 1424 138Q1440 143 1448 147Q1456 151 1464 156Q1472 161 1480 167Q1488 172 1498 182Q1509 192 1516 200Q1523 208 1529 216Q1535 224 1539 232Q1544 240 1547 248Q1550 256 1552 264Q1554 272 1556 280Q1557 288 1557 296Q1558 304 1557 312Q1557 320 1555 328Q1554 336 1550 352Q1545 368 1542 376Q1539 384 1535 392Q1531 400 1520 416Q1509 432 1503 440Q1496 448 1488 456Q1480 464 1468 474Q1456 485 1448 490Q1440 496 1424 505Q1408 514 1400 518Q1392 522 1376 528Q1360 534 1352 536Q1344 538 1328 541Q1312 545 1296 546Q1280 548 1272 548Q1264 548 1248 547Q1232 546 1224 544Q1216 543 1208 541Q1200 539 1192 536Q1184 534 1176 530Q1168 527 1160 522Q1152 518 1144 512Q1136 507 1128 500Q1120 492 1114 486Q1108 480 1102 472Q1097 464 1092 456Q1088 448 1084 440Q1081 432 1078 424Q1075 416 1072 400Q1069 384 1069 376Q1068 368 1069 360Q1069 352 1071 336Q1074 320 1076 312Q1078 304 1081 296Q1084 288 1087 280Q1091 272 1096 264Q1100 256 1106 248Q1111 240 1117 232Q1124 224 1132 216Q1139 208 1148 200Q1157 192 1168 184Q1179 176 1189 169Q1200 163 1208 158Q1216 154 1224 151Q1232 147 1248 141Q1264 135 1272 133Q1280 131 1296 128ZM1248 116Q1264 110 1280 107Q1296 103 1304 101Q1312 100 1320 99Q1328 99 1344 99Q1360 98 1368 99Q1376 100 1392 103Q1408 106 1424 111Q1440 117 1448 120Q1456 124 1464 128Q1472 133 1488 143Q1504 154 1517 165Q1530 176 1537 184Q1545 192 1552 200Q1558 208 1563 216Q1569 224 1573 232Q1577 240 1580 248Q1583 256 1585 264Q1587 272 1588 280Q1589 288 1589 296Q1590 304 1589 312Q1589 320 1587 328Q1586 336 1582 352Q1578 368 1571 384Q1564 400 1560 408Q1555 416 1550 424Q1545 432 1539 440Q1534 448 1527 456Q1520 464 1512 472Q1504 481 1495 488Q1487 496 1471 507Q1456 519 1440 528Q1424 537 1416 541Q1408 545 1400 548Q1392 552 1376 557Q1360 562 1352 565Q1344 567 1328 570Q1312 573 1296 575Q1280 577 1264 577Q1248 577 1240 577Q1232 576 1216 574Q1200 572 1184 567Q1168 563 1160 559Q1152 556 1144 551Q1136 547 1128 542Q1120 536 1112 529Q1104 522 1096 513Q1088 504 1079 492Q1071 480 1067 472Q1063 464 1057 448Q1051 432 1049 424Q1047 416 1045 400Q1043 384 1042 376Q1042 368 1042 360Q1043 352 1045 336Q1047 320 1049 312Q1051 304 1057 288Q1063 272 1072 256Q1081 240 1087 232Q1092 224 1099 216Q1106 208 1114 200Q1122 192 1137 179Q1152 166 1160 161Q1168 155 1184 146Q1200 136 1216 129Q1232 121 1248 116ZM893 752Q913 736 920 732Q928 728 936 724Q944 721 952 719Q960 716 968 715Q976 713 984 713Q992 712 1000 713Q1008 713 1016 714Q1024 716 1032 719Q1040 722 1049 729Q1058 736 1070 752M1264 80Q1280 76 1296 73Q1312 70 1328 68Q1344 67 1360 68Q1376 69 1384 70Q1392 71 1400 73Q1408 75 1424 81Q1440 86 1456 94Q1472 102 1480 107Q1488 111 1500 119Q1512 128 1524 136Q1536 145 1553 160Q1571 176 1579 184Q1587 192 1593 200Q1600 208 1605 216Q1610 224 1614 232Q1619 240 1622 248Q1625 256 1626 264Q1628 272 1629 280Q1630 288 1630 296Q1631 304 1629 320Q1627 336 1623 352Q1619 368 1613 384Q1607 400 1599 416Q1590 432 1585 440Q1580 448 1568 464Q1556 480 1549 488Q1542 496 1531 506Q1520 517 1504 529Q1488 542 1480 547Q1472 552 1456 561Q1440 570 1424 577Q1408 584 1392 590Q1376 596 1352 602Q1329 608 1312 611Q1296 614 1280 616Q1264 618 1248 619Q1232 620 1216 619Q1200 619 1184 617Q1168 616 1160 614Q1152 612 1144 609Q1136 606 1128 603Q1120 599 1112 593Q1104 588 1096 581Q1088 573 1082 566Q1076 560 1066 545Q1056 530 1051 521Q1046 512 1042 504Q1038 496 1032 480Q1026 464 1022 448Q1018 432 1015 416Q1013 400 1012 392Q1012 384 1012 368Q1012 352 1014 336Q1016 320 1018 312Q1020 304 1025 288Q1031 272 1034 264Q1038 256 1042 248Q1046 240 1051 232Q1056 225 1064 215Q1072 204 1080 195Q1088 186 1101 173Q1115 160 1126 152Q1136 144 1152 133Q1168 122 1184 114Q1200 105 1216 98Q1232 91 1240 88Q1248 85 1264 80ZM1632 180Q1606 160 1563 128Q1520 97 1504 85Q1488 74 1472 64Q1456 55 1440 47Q1424 39 1408 33Q1392 28 1384 26Q1376 25 1368 24Q1360 23 1344 23Q1328 23 1312 26Q1296 28 1280 32Q1264 36 1248 42Q1232 48 1216 56Q1200 63 1184 72Q1168 80 1152 90Q1136 100 1120 112Q1104 123 1096 130Q1088 136 1075 148Q1062 160 1055 168Q1047 176 1040 184Q1034 192 1023 208Q1012 224 1004 240Q996 256 993 264Q990 272 988 280Q985 288 982 304Q979 320 977 344Q975 368 975 384Q976 400 977 416Q978 432 984 472Q990 512 991 528Q993 544 992 552Q992 560 990 568Q988 576 984 584Q979 592 972 600Q964 608 954 615Q944 622 912 640Q880 658 868 665Q857 672 846 680Q835 688 826 696Q816 704 808 712Q800 720 794 728Q787 736 776 752M1632 482Q1612 512 1598 528Q1584 545 1568 560Q1552 575 1536 586Q1520 598 1504 607Q1488 617 1472 624Q1456 632 1432 641Q1408 650 1373 661Q1338 672 1325 676Q1312 681 1302 684Q1293 688 1286 691Q1280 694 1272 699Q1264 704 1255 712Q1246 720 1241 728Q1236 736 1230 752M1202 -32Q1188 -16 1170 0Q1153 16 1104 55Q1056 95 1036 111Q1017 128 1002 144Q986 160 980 168Q973 176 968 184Q962 192 958 200Q953 208 946 224Q940 240 938 248Q935 256 932 272Q929 288 928 304Q926 320 925 336Q925 352 924 408Q924 464 922 480Q920 496 918 504Q916 512 913 520Q910 528 903 538Q896 549 891 554Q887 560 878 568Q869 576 826 607Q784 638 763 655Q742 672 726 688Q710 704 703 712Q696 720 672 752M1454 -32Q1462 -16 1468 -8Q1473 0 1480 8Q1486 16 1502 32Q1517 48 1534 62Q1552 76 1565 86Q1578 96 1589 102Q1600 109 1632 126M631 -32Q622 0 618 8Q615 16 611 20Q608 25 603 28Q599 32 595 33Q592 35 584 37Q576 39 568 39Q560 40 544 39Q528 38 464 29Q400 19 384 17Q368 16 352 15Q336 14 320 15Q304 15 288 17Q272 18 256 22Q240 25 224 30Q208 35 192 42Q176 49 163 56Q151 64 139 71Q128 79 112 92Q96 105 80 119Q64 134 51 147Q38 160 -32 236M1023 -32Q1017 -16 1013 -8Q1008 0 1002 8Q996 16 987 24Q979 32 969 39Q960 47 944 56Q928 66 912 74Q896 82 856 97Q816 112 808 115Q800 119 792 123Q785 128 779 136Q773 144 773 152Q772 160 774 168Q776 176 779 184Q782 192 799 229Q816 267 819 277Q823 288 827 302Q832 317 833 326Q835 336 838 352Q840 368 841 384Q842 400 842 408Q841 416 839 432Q837 448 834 456Q832 465 828 472Q825 480 820 488Q816 496 810 504Q804 512 796 520Q789 528 771 544Q753 560 704 597Q656 635 608 673Q560 712 544 723Q528 735 503 752M1564 -32Q1559 -16 1560 -8Q1560 0 1564 9Q1568 18 1572 25Q1577 32 1585 40Q1594 48 1605 55Q1616 62 1632 68M168 752Q144 734 126 719Q108 704 -32 576M328 257Q336 255 352 252Q368 250 376 249Q384 249 400 250Q416 251 432 254Q448 257 472 264Q496 271 520 281Q544 291 555 297Q567 304 579 311Q592 319 602 327Q613 336 618 341Q624 346 632 357Q641 368 646 376Q650 384 653 392Q655 400 656 408Q657 416 656 424Q656 433 653 440Q651 448 647 456Q643 464 637 472Q631 480 627 483Q624 487 619 491Q615 496 606 504Q596 512 586 519Q576 526 560 535Q544 544 523 552Q503 560 491 563Q480 566 472 568Q464 569 448 571Q432 573 424 572Q416 572 400 570Q384 568 368 563Q352 559 344 555Q336 551 328 547Q320 542 309 535Q299 528 290 520Q282 512 274 504Q267 496 261 488Q256 480 251 472Q246 464 242 456Q238 448 235 440Q232 432 230 424Q229 416 227 408Q226 400 226 392Q226 384 227 376Q228 368 230 360Q232 352 235 344Q238 336 242 328Q246 320 252 312Q258 304 265 296Q273 288 280 282Q288 276 296 272Q304 267 312 263Q320 260 328 257Z"/>
+    <text x="1296" y="396">976</text><text x="1328" y="251">980</text><text x="1258" y="485">992</text><text x="1392" y="177">996</text><text x="1351" y="517">1000</text><text x="1280" y="136">1004</text><text x="1264" y="582">1008</text><text x="1392" y="76">1012</text>
+    <text class="low" x="1314" y="352">L</text>
+  </svg>
+  <header class="bar">
+    <span class="brand"><img src="icon.png" width="32" height="32" alt="">barometer</span>
+    <nav>
+      <a href="https://github.com/KetchupBoi7/barometer/blob/main/docs/help.md">Guide</a>
+      <a href="https://github.com/KetchupBoi7/barometer">Code</a>
+      <a href="https://github.com/KetchupBoi7/barometer/releases">All versions</a>
+    </nav>
+  </header>
+  <div class="intro">
+    <h1>See what your PC is doing, right on the taskbar</h1>
+    <p>Processor, graphics card, memory and temperatures, always in view beside your apps. For Windows 11, free and open source.</p>
+    <div class="get">
+      <a class="button" href="https://github.com/KetchupBoi7/barometer/releases/latest/download/barometer.exe">Download barometer.exe</a>
+      <a href="https://github.com/KetchupBoi7/barometer/releases/latest/download/barometer-arm64.exe">For PCs with an ARM processor</a>
+    </div>
+  </div>
+  <div class="taskbar">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="widget.png">
+      <img src="demo.png" width="600" height="48" alt="The widget on a taskbar. It changes from numbers with graphs to rings and dials, and then to two colorful themes, one with a running cat.">
+    </picture>
+  </div>
+</div>
+
+<main>
+  <section class="looks">
+    <h2>Any reading, any look</h2>
+    <p>Choose from some fifty readings, from the speed of the processor to the battery of your mouse. Most can be text, a graph, a bar, a ring or a dial, and they stand in the order you like.</p>
+    <div class="strip" tabindex="0" role="group" aria-label="Examples"><img src="looks.png" width="1200" height="328" loading="lazy" alt="Rings and dials, graphs that turn red with the heat, a green terminal look, neon colors, and icons instead of names"></div>
+  </section>
+
+  <section class="ask">
+    <div>
+      <h2>There when you need it</h2>
+      <h3>Rest the pointer on it</h3>
+      <p>You see graphs of the last minutes, highs, lows and averages, and the apps that use the most. Where a number is missing, it says why and what helps.</p>
+      <h3>It speaks up when it matters</h3>
+      <p>Get a notification when something stays too hot, a disk is full, the battery runs low or the graphics card disappears. It can stay quiet at night and during games.</p>
+      <h3>It changes with what you do</h3>
+      <p>Profiles switch the widget for games, for work or on battery. Each monitor can have settings of its own.</p>
+    </div>
+    <img src="details.png" width="324" height="545" loading="lazy" alt="Details with a graph, the lowest, average and highest value for each reading, and the busiest apps">
+  </section>
+
+  <section class="settings">
+    <h2>Change nearly everything, and see it at once</h2>
+    <p>The settings show your widget while you change it. You can search them, undo every step and share them between PCs.</p>
+    <img src="settings.png" width="1225" height="900" loading="lazy" alt="The settings app with a preview of the widget and pictures of each layout">
+  </section>
+
+  <section class="start">
+    <div>
+      <h2>Start in a minute</h2>
+      <ol>
+        <li><a href="https://github.com/KetchupBoi7/barometer/releases/latest/download/barometer.exe">Download barometer.exe</a> and put it in a folder where it can stay.</li>
+        <li>Start it. The widget appears on the taskbar, and a short welcome helps with the first choices.</li>
+        <li>If Windows warns you, choose <strong>More info</strong>, then <strong>Run anyway</strong>. The file isn’t signed, because certificates cost money every year. You can <a href="https://github.com/KetchupBoi7/barometer/blob/main/docs/help.md#checking-the-download">check that GitHub built it from this code</a>.</li>
+      </ol>
+      <p>Or with <a href="https://scoop.sh">Scoop</a>:</p>
+      <pre>scoop install https://github.com/KetchupBoi7/barometer/releases/latest/download/barometer.json</pre>
+    </div>
+    <div class="plate">
+      <h3>Good to know</h3>
+      <dl>
+        <dt>Size</dt><dd>One file, about 8 MB</dd>
+        <dt>Needs</dt><dd>64-bit Windows 11</dd>
+        <dt>Admin rights</dt><dd>None</dd>
+        <dt>Goes online</dt><dd>Only for what you turn on</dd>
+        <dt>Ads, account, tracking</dt><dd>None</dd>
+        <dt>Languages</dt><dd>English and Ukrainian</dd>
+        <dt>Licence</dt><dd>GPL-3.0</dd>
+      </dl>
+      <p>On most PCs, Windows doesn’t tell apps how hot the processor is. barometer finds it in HWiNFO, LibreHardwareMonitor, Core Temp, AIDA64 or MSI Afterburner while one of them runs.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <nav aria-label="More">
+    <a href="https://github.com/KetchupBoi7/barometer/blob/main/docs/help.md">Guide</a>
+    <a href="https://github.com/KetchupBoi7/barometer">Code</a>
+    <a href="https://github.com/KetchupBoi7/barometer/issues/new/choose">Report a problem</a>
+  </nav>
+  <p>barometer started as a port of the Windhawk mod <a href="https://github.com/starychenko/windhawk-taskbar-system-info">Taskbar System Info</a> by Yevhenii Starychenko. It is an independent project and has nothing to do with Windhawk, Microsoft or the other companies named here.</p>
+</footer>
+</body>
+</html>

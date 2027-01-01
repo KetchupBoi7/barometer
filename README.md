@@ -6,7 +6,10 @@ What your PC is doing, on the Windows 11 taskbar: processor, graphics card,
 memory, temperatures and, if you like, some forty other readings. One small
 program, written in Rust.
 
-![The widget on a dark taskbar: CPU and GPU use with temperatures and graphs, then RAM and VRAM with bars](docs/widget.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/widget.png">
+  <img src="docs/demo.png" width="600" alt="The widget on a taskbar: CPU and GPU use with temperatures and graphs, then RAM and VRAM with bars. It changes to rings and dials, and then to two colorful themes, one with a running cat.">
+</picture>
 
 It started as a port of the Windhawk mod
 [Taskbar System Info](https://github.com/starychenko/windhawk-taskbar-system-info)

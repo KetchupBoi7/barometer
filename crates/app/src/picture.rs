@@ -109,13 +109,18 @@ impl Painter {
 
 /// Made-up readings of an ordinary afternoon, for showing what a look is like.
 pub fn example(settings: &Settings, end: Instant) -> WidgetState {
+    example_after(settings, end, 0)
+}
+
+/// The same, some seconds later.
+fn example_after(settings: &Settings, end: Instant, later: u64) -> WidgetState {
     let mut state = WidgetState::default();
     let seconds = settings.history_seconds.max(1) as u64;
     let step = settings.update_interval.max(1) as u64;
     for ago in (0..=seconds / step).rev() {
         let time = end - Duration::from_secs(ago * step);
         // Two waves that don't fit together look like real work.
-        let at = (seconds - ago * step) as f64;
+        let at = (later + seconds - ago * step) as f64;
         let wave = |slow: f64, fast: f64| (at / slow).sin() * 0.6 + (at / fast).sin() * 0.4;
         let cpu = 38.0 + 24.0 * wave(9.0, 2.3);
         let gpu = 57.0 + 21.0 * wave(13.0, 3.1);
@@ -193,24 +198,101 @@ mod tests {
 
     use super::*;
 
-    /// Also makes the picture for the README, with `BAROMETER_PICTURES` set to
-    /// a folder.
-    #[test]
-    fn draws_every_look() {
-        let now = Instant::now();
-        let mut painter = Painter::new().unwrap();
-        let item = |reading: Reading, look: Look| Item::new(reading, look);
-        let own = |items: &[Item]| Settings {
+    const SCALE: f64 = 2.0;
+    const BAR: usize = (TASKBAR_HEIGHT * SCALE) as usize;
+    const SPACE: usize = (10.0 * SCALE) as usize;
+
+    fn item(reading: Reading, look: Look) -> Item {
+        Item::new(reading, look)
+    }
+
+    fn own(items: &[Item]) -> Settings {
+        Settings {
             preferred_layout: LayoutMode::Custom,
             width_mode: WidthMode::Content,
             items: items.to_vec(),
             ..Settings::default()
-        };
-        let themed = |name: &str, mut settings: Settings| {
-            let theme = themes::ALL.iter().find(|theme| theme.name == name);
-            theme.unwrap().apply(&mut settings);
-            settings
-        };
+        }
+    }
+
+    fn themed(name: &str, mut settings: Settings) -> Settings {
+        let theme = themes::ALL.iter().find(|theme| theme.name == name);
+        theme.unwrap().apply(&mut settings);
+        settings
+    }
+
+    fn input(settings: &Settings) -> Input {
+        Input {
+            settings: settings.clone(),
+            theme: Theme::default(),
+            scale: SCALE,
+            room: 2000.0,
+            side: None,
+            tray: None,
+        }
+    }
+
+    /// Several taskbars below each other.
+    struct Sheet {
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    }
+
+    impl Sheet {
+        fn new(width: f64, bars: usize) -> Self {
+            let (width, height) = ((width * SCALE) as usize, bars * (BAR + SPACE) - SPACE);
+            let mut rgba = vec![0u8; width * height * 4];
+            for bar in rgba.chunks_mut((BAR + SPACE) * width * 4) {
+                for pixel in bar.chunks_mut(4).take(BAR * width) {
+                    pixel.copy_from_slice(&[0x1C, 0x1C, 0x1C, 0xFF]);
+                }
+            }
+            Self {
+                width,
+                height,
+                rgba,
+            }
+        }
+
+        /// Puts a widget on one of them, and says where it ends.
+        fn add(&mut self, picture: &Picture, bar: usize, left: usize) -> usize {
+            let (w, h) = (picture.width as usize, picture.height as usize);
+            assert!(
+                left + w <= self.width,
+                "bar {bar}: {} is too wide",
+                left + w
+            );
+            let first = bar * (BAR + SPACE) + (BAR - h) / 2;
+            for (y, line) in picture.rgba.chunks(w * 4).enumerate() {
+                let at = ((first + y) * self.width + left) * 4;
+                let under = self.rgba[at..][..w * 4].chunks_mut(4);
+                for (under, over) in under.zip(line.chunks(4)) {
+                    let through = 255 - u32::from(over[3]);
+                    for channel in 0..3 {
+                        let below = u32::from(under[channel]) * through / 255;
+                        under[channel] = over[channel].saturating_add(below as u8);
+                    }
+                }
+            }
+            left + w
+        }
+
+        /// Only with `BAROMETER_PICTURES` set to a folder.
+        fn save(&self, name: &str) {
+            if let Some(folder) = std::env::var_os("BAROMETER_PICTURES") {
+                let (width, height) = (self.width as u32, self.height as u32);
+                let file = barometer_core::png::write(width, height, &self.rgba);
+                std::fs::write(std::path::Path::new(&folder).join(name), file).unwrap();
+            }
+        }
+    }
+
+    /// Also makes a picture for the README.
+    #[test]
+    fn draws_every_look() {
+        let now = Instant::now();
+        let mut painter = Painter::new().unwrap();
         use Reading::{
             CpuCores, CpuTemp, CpuUse, DiskSpace, GpuPower, GpuTemp, GpuUse, NetDown, NetUp, Ram,
             Vram,
@@ -266,47 +348,77 @@ mod tests {
                 ),
             ],
         ];
-        const SCALE: f64 = 2.0;
-        let bar = (TASKBAR_HEIGHT * SCALE) as usize;
-        let (width, space) = (600 * SCALE as usize, 10 * SCALE as usize);
-        let height = rows.len() * (bar + space) - space;
-        let mut whole = vec![0u8; width * height * 4];
+        let mut sheet = Sheet::new(600.0, rows.len());
         for (row, all) in rows.iter().enumerate() {
-            let top = row * (bar + space);
-            for pixel in whole[top * width * 4..][..bar * width * 4].chunks_mut(4) {
-                pixel.copy_from_slice(&[0x1C, 0x1C, 0x1C, 0xFF]);
-            }
-            let mut left = space;
+            let mut left = SPACE;
             for settings in all {
-                let input = Input {
-                    settings: settings.clone(),
-                    theme: Theme::default(),
-                    scale: SCALE,
-                    room: 2000.0,
-                    side: None,
-                    tray: None,
-                };
                 let state = example(settings, now);
-                let picture = painter.paint(&state, &input, now).unwrap().unwrap();
-                let (w, h) = (picture.width as usize, picture.height as usize);
-                assert!(left + w <= width, "row {row} is too wide: {}", left + w);
-                let first = top + (bar - h) / 2;
-                for (y, line) in picture.rgba.chunks(w * 4).enumerate() {
-                    let at = ((first + y) * width + left) * 4;
-                    for (under, over) in whole[at..][..w * 4].chunks_mut(4).zip(line.chunks(4)) {
-                        let through = 255 - u32::from(over[3]);
-                        for channel in 0..3 {
-                            let below = u32::from(under[channel]) * through / 255;
-                            under[channel] = over[channel].saturating_add(below as u8);
-                        }
-                    }
-                }
-                left += w + 2 * space;
+                let picture = painter.paint(&state, &input(settings), now);
+                left = sheet.add(&picture.unwrap().unwrap(), row, left) + 2 * SPACE;
             }
         }
-        if let Some(folder) = std::env::var_os("BAROMETER_PICTURES") {
-            let file = barometer_core::png::write(width as u32, height as u32, &whole);
-            std::fs::write(std::path::Path::new(&folder).join("looks.png"), file).unwrap();
+        sheet.save("looks.png");
+    }
+
+    /// Also makes the moving picture for the README, frame by frame.
+    #[test]
+    fn draws_a_demo() {
+        use Reading::{
+            CpuCores, CpuTemp, CpuUse, GpuTemp, GpuUse, NetDown, NetUp, Ram, Runner, Vram,
+        };
+        let scenes = [
+            Settings::default(),
+            own(&[
+                item(CpuUse, Look::Ring),
+                item(GpuUse, Look::Ring),
+                item(Ram, Look::Ring),
+                item(CpuTemp, Look::Dial),
+                item(GpuTemp, Look::Dial),
+                item(NetDown, Look::Behind),
+                item(NetUp, Look::Behind),
+            ]),
+            themed(
+                "Terminal",
+                own(&[
+                    item(CpuCores, Look::Graph),
+                    item(GpuUse, Look::Both),
+                    item(Ram, Look::Bar),
+                    item(Vram, Look::Bar),
+                ]),
+            ),
+            themed(
+                "Neon",
+                own(&[
+                    item(Runner, Look::Text),
+                    item(CpuUse, Look::Both),
+                    item(GpuUse, Look::Both),
+                    item(NetDown, Look::Text),
+                    item(NetUp, Look::Text),
+                ]),
+            ),
+        ];
+        const FRAMES: u64 = 12;
+        let start = Instant::now();
+        let mut painter = Painter::new().unwrap();
+        for (number, settings) in scenes.iter().enumerate() {
+            let mut seen = Vec::new();
+            for frame in 0..FRAMES {
+                let second = number as u64 * FRAMES + frame;
+                let now = start + Duration::from_secs(second);
+                let mut state = example_after(settings, now, second);
+                state.animate(now);
+                let picture = painter.paint(&state, &input(settings), now);
+                let mut sheet = Sheet::new(600.0, 1);
+                sheet.add(&picture.unwrap().unwrap(), 0, SPACE);
+                sheet.save(&format!("demo-{second:02}.png"));
+                seen.push(sheet.rgba);
+            }
+            seen.dedup();
+            assert!(
+                seen.len() > 6,
+                "scene {number} hardly moves: {}",
+                seen.len()
+            );
         }
     }
 

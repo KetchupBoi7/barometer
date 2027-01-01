@@ -24,6 +24,11 @@ Not released yet.
 - **Updates** can be checked once a day, installed at the next start, skipped or
   undone.
 - The settings can be searched, undone, saved, loaded and shared between PCs.
+- **Ukrainian**, and a file for PCs with an ARM processor.
+- **Install** puts barometer into the Start menu and the list of apps. It can also
+  stay a single file, with its settings beside it.
+- **Commands** for scripts: read values, change settings, or let the widget do
+  something.
 
 ## 0.2.0
 

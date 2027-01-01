@@ -1378,7 +1378,7 @@ Start AIDA64 and turn on shared memory under Preferences, External Applications.
 Start barometer to move its widget.
 Запустіть barometer, щоб перемістити його віджет.
 Start from one of these, and change what you like.
-Почніть з однієї з них і змініть, що хочете.
+Почніть з одного з них і змініть, що хочете.
 Start highs and lows again
 Скинути максимуми й мінімуми
 Start HWiNFO (with Shared Memory Support), LibreHardwareMonitor (with its web server), Core Temp, AIDA64 (with shared memory) or MSI Afterburner. barometer finds it there by itself.
