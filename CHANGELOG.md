@@ -3,6 +3,15 @@
 What changed in each version of barometer. The settings app shows the part about
 the version you have, under **Updates**.
 
+## 0.3.5 (2027-01-03)
+
+- **Keep awake:** the PC doesn't fall asleep by itself, for as long as you want. The
+  screens can stay on too. It is remembered after a restart.
+- **Black screens:** turns every screen black while the PC goes on working. Any key,
+  click or movement of the mouse brings them back. They can be switched off too.
+- Both are in the menu and on the new **Sleep and screens** page, with a hotkey each. A
+  click, a button on the widget, an alert, a profile or a command can do them as well.
+
 ## 0.3.0 (2027-01-01)
 
 - **Your own layout:** choose which readings to show, in what order and how: as

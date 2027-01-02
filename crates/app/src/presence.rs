@@ -20,6 +20,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::black;
 use crate::registry::Key;
 use crate::sensors::{apps, pc};
 
@@ -95,6 +96,12 @@ impl Observer {
         unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
         if process == 0 {
             return Default::default();
+        }
+        if black::is_on() {
+            // The black windows are in front now, but what runs goes on.
+            if let Some((known, ..)) = self.front {
+                process = known;
+            }
         }
         if self
             .front

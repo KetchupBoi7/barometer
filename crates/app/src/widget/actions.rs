@@ -12,13 +12,14 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SW_SHOWNORMAL};
 
 use barometer_core::action::{split_command, Action};
-use barometer_core::config::Scope;
+use barometer_core::config::{Config, Scope};
 
-use super::{Order, Widget, FIRST_VIEW};
+use super::{Notify, Order, Widget, FIRST_VIEW, RELOAD};
+use crate::awake::Awake;
 use crate::library::PowerMode;
 use crate::panel::Shown;
 use crate::sensors::pc;
-use crate::{log, note, settings_window, store};
+use crate::{black, log, note, settings_window, store};
 
 /// Does something slow on a thread of its own.
 pub fn apart(action: impl FnOnce() -> Result<()> + Send + 'static) {
@@ -159,12 +160,51 @@ impl Widget {
                 self.update_panel();
                 return self.refresh();
             }
+            Action::Awake => return self.switch_awake(),
+            Action::BlackScreens => {
+                black::toggle(self.settings.black_off);
+                self.hold_awake();
+            }
             Action::Run(command) => {
                 let command = command.clone();
                 apart(move || run_command(&command));
             }
         }
         Ok(())
+    }
+
+    fn switch_awake(&mut self) -> Result<()> {
+        let wanted = !self.settings.keep_awake;
+        let scope = self.scope_of("", "", &["keepAwake"]);
+        let keep = move |config: &mut Config| {
+            let mut settings = config.settings(std::slice::from_ref(&scope), None);
+            settings.keep_awake = wanted;
+            config.store(&scope, &settings);
+        };
+        keep(&mut self.config);
+        let path = self.path.clone();
+        let notify = Notify(self.control.0 as isize);
+        // The disk could be slow, and this thread must not wait.
+        std::thread::spawn(move || {
+            if let Err(error) = store::change(&path, keep) {
+                note!("keeping awake could not be saved: {error}");
+            }
+            notify.post(RELOAD);
+        });
+        self.take_effect()
+    }
+
+    /// Lets Windows sleep or not, as the settings say now.
+    pub fn hold_awake(&mut self) {
+        let settings = &self.settings;
+        let wanted = match (settings.keep_awake, settings.keep_screens_on) {
+            (false, _) => Awake::No,
+            // Otherwise they could not be switched off.
+            (true, true) if !(settings.black_off && black::is_on()) => Awake::Screens,
+            (true, _) => Awake::Pc,
+        };
+        self.awake.hold(wanted);
+        self.state.awake = wanted != Awake::No;
     }
 
     fn show_view(&mut self, name: &str, view: usize) -> Result<()> {

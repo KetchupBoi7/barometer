@@ -23,6 +23,8 @@ and still looks like it at first. From there you can change nearly everything:
   apps that use the most.
 - **Get told:** a notification when something stays too hot, a disk is full, the
   battery runs low or the graphics card disappears.
+- **Keep it running:** stop the PC from falling asleep for as long as you want, or turn
+  all screens black while it goes on working.
 - **Make it yours:** themes, colors, several widgets, settings for each monitor, and
   profiles for games, work or battery that switch by themselves.
 - **No ads, no account, no tracking.** It goes online only for what you turn on.
@@ -90,7 +92,7 @@ Ctrl+Z takes them back.
 ![The Appearance page with its themes](docs/appearance.png)
 
 **[The guide](docs/help.md)** has the rest: what each reading needs, alerts, profiles,
-links to other programs, and what to try if something doesn't work.
+sleep and screens, links to other programs, and what to try if something doesn't work.
 
 ### CPU temperature
 

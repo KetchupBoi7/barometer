@@ -32,10 +32,14 @@ pub enum Action {
     /// No alerts for a while.
     Snooze,
     ResetRecords,
+    /// The PC doesn't fall asleep by itself, or does again.
+    Awake,
+    /// Until somebody touches the mouse or the keyboard.
+    BlackScreens,
     Run(String),
 }
 
-const NAMES: [(&str, Action, &str); 18] = [
+const NAMES: [(&str, Action, &str); 20] = [
     ("nothing", Action::Nothing, "Do nothing"),
     ("details", Action::Details, "Show details"),
     ("menu", Action::Menu, "Open the menu"),
@@ -69,6 +73,12 @@ const NAMES: [(&str, Action, &str); 18] = [
         "resetRecords",
         Action::ResetRecords,
         "Start highs and lows again",
+    ),
+    ("awake", Action::Awake, "Keep the PC awake, or stop that"),
+    (
+        "blackScreens",
+        Action::BlackScreens,
+        "Turn the screens black",
     ),
 ];
 
@@ -110,6 +120,8 @@ impl Action {
             Self::PlayPause => "\u{E768}",
             Self::Snooze => "\u{E823}",
             Self::ResetRecords => "\u{E777}",
+            Self::Awake => "\u{EC32}",
+            Self::BlackScreens => "\u{E708}",
             Self::Run(_) => "\u{E756}",
         }
     }

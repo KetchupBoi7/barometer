@@ -382,6 +382,42 @@ function Use-Mouse {
     Push 2 4; & $middle
     Set-Setting 'language=english'
 }
+# Turns the screens black, and brings them back in each way there is.
+function Use-BlackScreens {
+    $ways = [ordered]@{
+        'the mouse'      = { [Screen]::Point(500, 420) }
+        'a key'          = { [Screen]::Key(0x10) }
+        'a click'        = { Push 2 4 }
+        'the same again' = { [void](Ask ($mine + '--do', 'blackScreens')) }
+    }
+    $sent = $false
+    foreach ($way in $ways.Keys) {
+        [Screen]::Point(300, 300)
+        [void](Ask ($mine + '--do', 'blackScreens'))
+        $black = Wait-For { Get-Mine 'BarometerBlack' } 5
+        if (-not $sent) {
+            $sent = $true
+            Check 'the screen turns black' ($black -and $black.Width -ge $screen.Width -and $black.Height -ge $screen.Height) "$black"
+            # One pixel is no movement.
+            Start-Sleep -Milliseconds 1100
+            [Screen]::Point(301, 300); Start-Sleep -Milliseconds 400
+            Save-Picture 'black' $screen
+            $picture = [Drawing.Bitmap]::FromFile((Join-Path $Pictures 'black.png'))
+            $light = 0
+            foreach ($x in 0..39) { foreach ($y in 0..39) {
+                $pixel = $picture.GetPixel([int](($picture.Width - 1) * $x / 39), [int](($picture.Height - 1) * $y / 39))
+                if ($pixel.R + $pixel.G + $pixel.B) { $light++ }
+            } }
+            $picture.Dispose()
+            Check 'all of it, also the taskbar' ($light -eq 0) "$light of 1600 points aren't"
+        } else { Start-Sleep -Milliseconds 1200 }
+        $there = $null -ne (Get-Mine 'BarometerBlack')
+        & $ways[$way]
+        $gone = Wait-For { if (-not (Get-Mine 'BarometerBlack')) { 'gone' } } 4
+        Check "$way brings it back" ($there -and $gone)
+    }
+    Close-StartMenu
+}
 # Windows lets no new window onto the taskbar while the Start menu is open.
 function Use-StartMenu {
     Close-StartMenu
@@ -489,7 +525,18 @@ try {
     }
     if (-not $settings.HasExited) { $settings.Kill() }
 
-    if ($Mouse) { Use-Mouse; Use-StartMenu }
+    # Only administrators may ask Windows who keeps the PC awake.
+    function Get-Waker { (powercfg /requests) -match 'barometer' }
+    powercfg /requests | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        Set-Setting 'keepAwake=true'; Set-Setting 'keepScreensOn=true'
+        Check 'it keeps the PC and the screen awake' ($null -ne (Wait-For { if (@(Get-Waker).Count -ge 2) { 'awake' } } 5)) "$(Get-Waker)"
+        [void](Ask ($mine + '--do', 'awake'))
+        Check 'until it is told to stop' ($null -ne (Wait-For { if (-not (Get-Waker)) { 'stopped' } } 5))
+        Check 'and remembers that' ($null -ne (Wait-For { if ((Get-Content $config -Raw) -match '(?m)^keepAwake = false') { 'saved' } } 5))
+    } else { Write-Host '     who keeps the PC awake only shows as administrator' }
+
+    if ($Mouse) { Use-Mouse; Use-BlackScreens; Use-StartMenu }
 
     # Memory use is always above this, so it comes at once.
     Add-Content $config "`n[[rules]]`non = true`nreading = `"ram`"`nwhen = `"above`"`nvalue = 5`nseconds = 0`nnotify = true" -Encoding ascii

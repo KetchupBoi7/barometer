@@ -5,6 +5,8 @@
 // Without this, a console window would open next to the widget.
 #![windows_subsystem = "windows"]
 
+mod awake;
+mod black;
 mod chronicle;
 mod cli;
 mod clock;

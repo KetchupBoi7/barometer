@@ -64,6 +64,7 @@ pub struct Status {
     pub hidden: bool,
     pub snoozed: bool,
     pub alerts: bool,
+    pub awake: bool,
     pub profile: String,
     pub chosen_profile: String,
     pub view: usize,
@@ -670,6 +671,11 @@ fn fill_menu(menu: &mut Menu, config: &Config, status: Option<&Status>, starts: 
     }
     menu.line();
     let order = |action| Choice::Order(Order::Do(action));
+    let awake = status.is_some_and(|status| status.awake);
+    menu.item(tr("Keep the PC awake"), awake, order(Action::Awake));
+    let black = order(Action::BlackScreens);
+    menu.item(tr("Turn the screens black"), false, black);
+    menu.line();
     menu.item(tr("Move the widget"), false, order(Action::Move));
     let hidden = status.is_some_and(|status| status.hidden);
     menu.item(tr("Hide the widget"), hidden, order(Action::Toggle));

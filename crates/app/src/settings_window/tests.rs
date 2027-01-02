@@ -355,6 +355,7 @@ fn everything(language: Language) -> Config {
     (usual.floating, usual.server, usual.server_network) = (true, true, true);
     (usual.open_rgb, usual.discord, usual.check_updates) = (true, true, true);
     usual.left_click = Action::Run("\"C:\\Program Files\\A program\\program.exe\" -a".into());
+    (usual.keep_awake, usual.black_off) = (true, true);
     usual.hide_hotkey = "Ctrl+Alt+Shift+F11".into();
     usual.rules[0].sound = "C:\\Sounds\\bell.wav".into();
     usual.rules[0].action = Action::Run("notepad".into());
@@ -428,6 +429,7 @@ const OTHERS: &[Page] = &[
     Page::Appearance,
     Page::Position,
     Page::Mouse,
+    Page::Sleep,
     Page::Alerts,
     Page::Sensors,
     Page::Profiles,

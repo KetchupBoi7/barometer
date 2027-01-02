@@ -47,6 +47,7 @@ use barometer_core::rules::{Engine, Situation};
 use barometer_core::settings::{Background, LayoutMode, Settings, TrayLook};
 use barometer_core::state::WidgetState;
 
+use crate::awake::Holder;
 use crate::chronicle::Chronicle;
 use crate::instance::{self, CONTROL_CLASS};
 use crate::links::Links;
@@ -97,6 +98,8 @@ const REFUSED: usize = 7;
 const MOVE_KEY: i32 = 1;
 const HIDE_KEY: i32 = 2;
 const VIEW_KEY: i32 = 3;
+const AWAKE_KEY: i32 = 4;
+const BLACK_KEY: i32 = 5;
 
 const STATUS_RUNNING: usize = 1;
 const STATUS_HOTKEY_TAKEN: usize = 2;
@@ -210,6 +213,7 @@ struct Widget {
     hidden: bool,
     screen_off: bool,
     engine: Engine,
+    awake: Holder,
     /// Milliseconds between two pictures, or 0 without a timer.
     pace: u32,
 }
@@ -499,6 +503,7 @@ pub fn run(path: PathBuf) -> Result<()> {
             hidden: false,
             screen_off: false,
             engine: Engine::default(),
+            awake: Holder::default(),
             pace: 0,
             settings,
             places: loaded.places,
@@ -774,6 +779,8 @@ impl Widget {
             WM_HOTKEY => match value.0 as i32 {
                 HIDE_KEY => self.obey(Order::Do(Action::Toggle))?,
                 VIEW_KEY => self.obey(Order::Do(Action::NextView))?,
+                AWAKE_KEY => self.obey(Order::Do(Action::Awake))?,
+                BLACK_KEY => self.obey(Order::Do(Action::BlackScreens))?,
                 _ => self.start_moving(None)?,
             },
             WM_TIMER => self.timer(value.0)?,
@@ -994,10 +1001,13 @@ impl Widget {
                 s.move_hotkey.clone(),
                 s.hide_hotkey.clone(),
                 s.view_hotkey.clone(),
+                s.awake_hotkey.clone(),
+                s.black_hotkey.clone(),
             )
         };
         let other_keys = keys(new) != keys(&old);
         let changed = *new != old;
+        self.hold_awake();
         if other_keys {
             self.register_keys();
         }
@@ -1060,6 +1070,8 @@ impl Widget {
             (MOVE_KEY, &self.settings.move_hotkey),
             (HIDE_KEY, &self.settings.hide_hotkey),
             (VIEW_KEY, &self.settings.view_hotkey),
+            (AWAKE_KEY, &self.settings.awake_hotkey),
+            (BLACK_KEY, &self.settings.black_hotkey),
         ] {
             // Fails if there was none.
             let _ = unsafe { UnregisterHotKey(Some(self.control), id) };
@@ -1590,6 +1602,11 @@ impl Widget {
         } else {
             format!("{}: {text}", tr(settings.tray_reading.about().title))
         };
+        let tip = if self.state.awake {
+            format!("{tip}\n{}", tr("Keeps the PC awake"))
+        } else {
+            tip
+        };
         self.tray.tell(TrayStatus {
             tip,
             icon,
@@ -1597,6 +1614,7 @@ impl Widget {
             hidden: self.hidden,
             snoozed: self.engine.snoozed(Instant::now()),
             alerts: settings.alerts,
+            awake: self.state.awake,
             profile: self.profile.clone(),
             chosen_profile: self.chosen_profile.clone(),
             view: self.shown_views.get("").copied().unwrap_or(0),

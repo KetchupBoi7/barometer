@@ -14,6 +14,7 @@ mod mouse;
 mod position;
 mod profiles;
 mod sensors;
+mod sleep;
 mod updates;
 mod welcome;
 
@@ -37,6 +38,7 @@ pub enum Page {
     Appearance,
     Position,
     Mouse,
+    Sleep,
     Alerts,
     Sensors,
     Profiles,
@@ -77,7 +79,7 @@ const fn about(
 #[cfg(test)]
 pub const PAGE_COUNT: usize = PAGES.len();
 
-const PAGES: [About; 12] = [
+const PAGES: [About; 13] = [
     about(
         Page::Content,
         "content",
@@ -105,6 +107,13 @@ const PAGES: [About; 12] = [
         "Mouse and keys",
         "\u{E962}",
         MOUSE_KEYS,
+    ),
+    about(
+        Page::Sleep,
+        "sleep",
+        "Sleep and screens",
+        "\u{E708}",
+        SLEEP_KEYS,
     ),
     about(Page::Alerts, "alerts", "Alerts", "\u{EA8F}", ALERT_KEYS),
     about(Page::Sensors, "sensors", "Sensors", "\u{E9D9}", SENSOR_KEYS),
@@ -437,6 +446,7 @@ impl Window {
             Page::Appearance => self.appearance(ui),
             Page::Position => self.position(ui),
             Page::Mouse => self.mouse(ui),
+            Page::Sleep => self.sleep(ui),
             Page::Alerts => self.alerts(ui),
             Page::Sensors => self.sensors(ui),
             Page::Profiles => self.profiles(ui),

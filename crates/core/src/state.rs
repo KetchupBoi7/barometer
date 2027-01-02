@@ -150,6 +150,8 @@ const KEPT_SECONDS: i32 = 180;
 const DIAL_START: f64 = -135.0;
 
 pub struct WidgetState {
+    /// Whether the PC is being kept awake.
+    pub awake: bool,
     latest: Option<Snapshot>,
     histories: BTreeMap<Slot, History>,
     alerts: BTreeMap<Slot, AlertLevel>,
@@ -164,6 +166,7 @@ impl Default for WidgetState {
     fn default() -> Self {
         let start = Instant::now();
         Self {
+            awake: false,
             latest: None,
             histories: BTreeMap::new(),
             alerts: BTreeMap::new(),
@@ -1002,6 +1005,10 @@ impl Painter<'_> {
                 Some(mode) if mode < 1.5 => Action::Balanced.icon(),
                 _ => Action::Performance.icon(),
             },
+            Action::Awake => {
+                on = self.state.awake;
+                action.icon()
+            }
             _ => action.icon(),
         };
         let (text, face) = if item.label.is_empty() {

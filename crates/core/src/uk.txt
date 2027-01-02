@@ -271,6 +271,8 @@ Between the readings that are next to each other.
 Між показниками, що стоять поруч.
 Bits per second (Mbps)
 Біти за секунду (Mbps)
+Black screens
+Чорні екрани
 Bluetooth devices and controllers that tell Windows their battery level.
 Пристрої Bluetooth і геймпади, які повідомляють Windows рівень заряду.
 Blur what is behind it
@@ -279,6 +281,8 @@ Bold text
 Жирний текст
 Border
 Рамка
+Both are in the menu of the widget too, and can be what a click, a button or an alert does.
+Обидві дії є також у меню віджета, і їх можна призначити клацанню, кнопці чи сповіщенню.
 Browse
 Огляд
 Button
@@ -331,6 +335,8 @@ Choose one
 Вибрати
 Choose one that OneDrive, Dropbox or a network keeps the same on all of them. Whoever can write there can change your settings. Graphics cards, monitors and the web page stay as they are on each PC.
 Виберіть папку, яку OneDrive, Dropbox або мережа підтримує однаковою на всіх ПК. Хто може писати в неї, той може змінювати ваші налаштування. Відеокарти, монітори та вебсторінка на кожному ПК лишаються своїми.
+Choosing Sleep yourself, closing the lid, the power button and an empty battery still work as before. Windows decides about those.
+Сон, який ви вибрали самі, закриття кришки, кнопка живлення та розряджена батарея діють як раніше. Про це вирішує Windows.
 Click it for this window, or use the right mouse button for the menu.
 Клацніть її, щоб відкрити це вікно, або правою кнопкою, щоб відкрити меню.
 Click it with the right mouse button and choose Move.
@@ -695,6 +701,10 @@ Holidays
 Свята
 Home Assistant and your own programs
 Home Assistant і ваші програми
+Hotkey for black screens
+Клавіші для чорних екранів
+Hotkey for keeping awake
+Клавіші для роботи без сну
 Hotkey for moving
 Клавіші для переміщення
 Hotkeys
@@ -767,6 +777,8 @@ It needs a letter, digit or function key
 Потрібна літера, цифра або функціональна клавіша
 It needs a name that no other profile has.
 Потрібна назва, якої немає в іншого профілю.
+It never falls asleep by itself, also on battery, until you turn this off.
+Він ніколи не засинає сам, навіть від батареї, доки ви це не вимкнете.
 It reads less often then, and moves less. While the screen is off, it always rests.
 Тоді він рідше зчитує показники й менше рухається. Коли екран вимкнено, він завжди відпочиває.
 It shows readings again as soon as an app uses the card.
@@ -785,10 +797,20 @@ just added
 щойно додано
 Keep a log
 Вести журнал
+Keep awake
+Без сну
+Keep the PC awake
+Не давати ПК заснути
+Keep the PC awake, or stop that
+Не давати ПК заснути або припинити це
+Keep the screens on too
+Не вимикати й екрани
 Keep your settings and the history, in case you install barometer again?
 Зберегти налаштування та історію на випадок, якщо ви знову встановите barometer?
 Keeping
 Зберігання
+Keeps the PC awake
+Не дає ПК заснути
 Key
 Ключ
 Keyboard, fans and so on go from blue to red with the hottest temperature. OpenRGB has to run with its SDK server on.
@@ -1037,6 +1059,8 @@ Off, it lies on the desktop, behind other windows.
 Якщо вимкнено, він лежить на робочому столі, позаду інших вікон.
 Off, or over
 Вимкнено або завершилося
+Off, they go dark when Windows wants to, and the PC goes on working.
+Якщо вимкнено, екрани гаснуть, коли вирішить Windows, а ПК працює далі.
 On
 Увімк.
 on
@@ -1279,6 +1303,8 @@ Save power on battery
 Економити енергію від батареї
 Saved as {}
 Збережено як {}
+Saves power. Some screens take a few seconds to return, and windows can move.
+Заощаджує енергію. Деякі екрани вмикаються за кілька секунд, а вікна можуть зміститися.
 Saves room without it.
 Без нього економиться місце.
 Screen
@@ -1351,6 +1377,8 @@ Shows what a report would say about this PC first. Nothing is sent by itself.
 Спершу показує, що звіт розповість про цей ПК. Само собою нічого не надсилається.
 Skip this version
 Пропустити цю версію
+Sleep and screens
+Сон та екрани
 Smooth graphs
 Плавні графіки
 Snooze alerts
@@ -1377,6 +1405,8 @@ Stands in front of it. Empty for the usual one.
 Стоїть перед ним. Порожньо означає звичайний.
 Start AIDA64 and turn on shared memory under Preferences, External Applications.
 Запустіть AIDA64 й увімкніть спільну пам’ять у Preferences, External Applications.
+Start barometer to do that.
+Для цього запустіть barometer.
 Start barometer to move its widget.
 Запустіть barometer, щоб перемістити його віджет.
 Start from one of these, and change what you like.
@@ -1421,6 +1451,8 @@ Summer
 Літо
 Sun
 Нд
+Switch them off too
+Також вимикати їх
 Switches between views
 Перемикає подання
 System color
@@ -1531,6 +1563,8 @@ The page can be put back to its first list at the top.
 Початковий список можна повернути кнопкою вгорі сторінки.
 The page from the first start.
 Сторінка з першого запуску.
+The PC goes on working. Any key, click or movement of the mouse brings them back.
+ПК працює далі. Будь-яка клавіша, клацання чи рух миші повертає екрани.
 The processor's temperature is missing
 Немає температури процесора
 The same as for everything, until you change it.
@@ -1615,8 +1649,12 @@ Try again
 Спробувати знову
 Tue
 Вт
+Turn black
+Зробити чорними
 Turn it on where you chose that.
 Увімкніть це там, де ви його вибирали.
+Turn the screens black
+Зробити екрани чорними
 Two digits fit best, such as a temperature.
 Найкраще вміщуються дві цифри, наприклад температура.
 Two rows

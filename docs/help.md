@@ -8,6 +8,7 @@ What each part needs, and what to try if something doesn't work.
 - [The widget isn't there](#the-widget-isnt-there)
 - [Your own layout and views](#your-own-layout-and-views)
 - [Alerts](#alerts)
+- [Sleep and screens](#sleep-and-screens)
 - [Widgets, monitors and profiles](#widgets-monitors-and-profiles)
 - [Phones, other PCs and other programs](#phones-other-pcs-and-other-programs)
 - [Updates](#updates)
@@ -131,6 +132,33 @@ then. That can be a notification, a sound, an app to open or another power mode.
   and while alerts are snoozed in the menu.
 - Each alert waits for a while first, because short peaks are normal.
 - It comes once, and again only after things were normal in between.
+
+## Sleep and screens
+
+**Keep the PC awake** stops Windows from putting the PC to sleep because nobody uses it.
+It lasts until you turn it off, also after a restart if barometer starts with Windows.
+The screens go dark as usual, unless you keep them on too. A profile can have it, so
+that the PC stays awake only while a certain app is in front, for example.
+
+What it can't prevent, because Windows leaves no say to programs:
+
+- **Closing the lid, the power button, and choosing Sleep.** What the lid does is a
+  setting of Windows: search for **lid** in the Start menu. A closed laptop needs room to
+  cool.
+- **An empty battery**, and restarts for updates.
+- **Laptops with Modern Standby** on battery: they can sleep once their screens are off.
+  Keep the screens on, or plug it in.
+
+`powercfg /requests`, as administrator, lists everything that keeps the PC awake.
+
+**Turn the screens black** covers all of them while everything goes on running, and
+keeps the PC awake meanwhile. Input counts once the mouse and the keys have been left
+alone for a moment, so that the click that started it doesn't end it. A mouse that
+trembles by itself doesn't end it either.
+
+With **Switch them off too**, the screens really go off. That saves power, but some of
+them tell Windows that they are gone, and then windows move to another screen. On a
+laptop with Modern Standby that runs on battery they only turn black.
 
 ## Widgets, monitors and profiles
 
@@ -285,7 +313,7 @@ folder. **Portable copy** on the **App** page makes one.
 
 | Windows | Processor | Graphics | Monitors | Version |
 |---|---|---|---|---|
-| 11 Home 26H2, 64-bit | Intel Core i9-14900HX | NVIDIA GeForce RTX 5070 Laptop, Intel UHD | Three, 100% and 125%, one upright | 0.3.0 |
+| 11 Home 26H2, 64-bit | Intel Core i9-14900HX | NVIDIA GeForce RTX 5070 Laptop, Intel UHD | Three, 100% and 125%, one upright | 0.3.5 |
 
 Every version is also tried on GitHub's machines: Windows 11 on ARM, Server 2025, and
 Server 2022 with the taskbar of Windows 10. None of them has a graphics card.

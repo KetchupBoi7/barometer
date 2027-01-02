@@ -230,6 +230,14 @@ pub struct Settings {
     pub hide_hotkey: String,
     pub view_hotkey: String,
 
+    // Sleep and screens.
+    pub keep_awake: bool,
+    pub keep_screens_on: bool,
+    /// Turning the screens black also switches them off.
+    pub black_off: bool,
+    pub awake_hotkey: String,
+    pub black_hotkey: String,
+
     // Readings.
     pub network_adapter: String,
     pub ping_host: String,
@@ -355,6 +363,12 @@ impl Default for Settings {
             hide_hotkey: String::new(),
             view_hotkey: String::new(),
 
+            keep_awake: false,
+            keep_screens_on: false,
+            black_off: false,
+            awake_hotkey: String::new(),
+            black_hotkey: String::new(),
+
             network_adapter: String::new(),
             ping_host: String::new(),
             wake_cards: false,
@@ -465,6 +479,13 @@ pub const MOUSE_KEYS: &[&str] = &[
     "scroll",
     "hideHotkey",
     "viewHotkey",
+];
+pub const SLEEP_KEYS: &[&str] = &[
+    "keepAwake",
+    "keepScreensOn",
+    "blackOff",
+    "awakeHotkey",
+    "blackHotkey",
 ];
 pub const ALERT_KEYS: &[&str] = &[
     "cpuWarningTemp",
@@ -963,6 +984,7 @@ mod tests {
             LOOK_KEYS,
             PLACE_KEYS,
             MOUSE_KEYS,
+            SLEEP_KEYS,
             ALERT_KEYS,
             SENSOR_KEYS,
             HISTORY_KEYS,

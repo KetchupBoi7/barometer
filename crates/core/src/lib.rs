@@ -37,5 +37,6 @@ pub mod state;
 pub mod sync;
 pub mod themes;
 pub mod version;
+pub mod wake;
 
 pub use toml;
