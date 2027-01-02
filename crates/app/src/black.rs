@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED,
+};
 use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -218,11 +220,62 @@ fn run(off: bool) -> Result<()> {
             keys.look(key_state);
         }
         let in_front = curtain.windows.contains(&GetForegroundWindow());
-        if in_front && IsWindowVisible(before).as_bool() {
-            let _ = SetForegroundWindow(before);
+        if in_front {
+            let next = next_in_front(before);
+            log!(
+                "{} was in front, {} is next",
+                class_of(before),
+                class_of(next)
+            );
+            let _ = SetForegroundWindow(next);
         }
     }
     Ok(())
+}
+
+/// Who gets the keys when the screens are back. Windows would choose the taskbar
+/// at times, and one that hides itself stays while it has them.
+fn next_in_front(before: HWND) -> HWND {
+    unsafe {
+        // The menu of the widget, for one, is gone by now.
+        if IsWindowVisible(before).as_bool() && !class_of(before).ends_with("TrayWnd") {
+            return before;
+        }
+        let mut next = GetTopWindow(None);
+        while let Ok(window) = next {
+            if is_app(window) {
+                return window;
+            }
+            next = GetWindow(window, GW_HWNDNEXT);
+        }
+        // The desktop.
+        GetShellWindow()
+    }
+}
+
+fn is_app(window: HWND) -> bool {
+    unsafe {
+        let style = WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32);
+        let mut hidden = 0_u32;
+        // Also true for windows on another virtual desktop.
+        let _ = DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED,
+            (&raw mut hidden).cast(),
+            size_of_val(&hidden) as u32,
+        );
+        IsWindowVisible(window).as_bool()
+            && !IsIconic(window).as_bool()
+            && style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) == WINDOW_EX_STYLE(0)
+            && GetWindowTextLengthW(window) > 0
+            && hidden == 0
+    }
+}
+
+fn class_of(window: HWND) -> String {
+    let mut name = [0; 64];
+    let length = unsafe { GetClassNameW(window, &mut name) };
+    String::from_utf16_lossy(&name[..length.max(0) as usize])
 }
 
 /// When the last input was, in Windows' own time, and how long ago.
@@ -245,6 +298,8 @@ fn key_state(key: u8) -> u16 {
 
 unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
+        // One that is held repeats.
+        WM_KEYDOWN | WM_SYSKEYDOWN if l.0 & (1 << 30) != 0 => {}
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
         | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => PRESSED.set(true),
         WM_SETCURSOR => {

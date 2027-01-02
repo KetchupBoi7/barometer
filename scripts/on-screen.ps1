@@ -83,6 +83,7 @@ public static class Screen {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool GetWindowBand(IntPtr window, out uint band);
     // The process of the window in front.
+    public static string FrontClass() { return Class(GetForegroundWindow()); }
     public static uint Front() { uint process; GetWindowThreadProcessId(GetForegroundWindow(), out process); return process; }
     // 1 is where ordinary windows are. Windows keeps programs off the others.
     public static uint TaskbarLevel() { uint band; GetWindowBand(FindWindowW("Shell_TrayWnd", null), out band); return band; }
@@ -415,6 +416,7 @@ function Use-BlackScreens {
         & $ways[$way]
         $gone = Wait-For { if (-not (Get-Mine 'BarometerBlack')) { 'gone' } } 4
         Check "$way brings it back" ($there -and $gone)
+        Check 'and the taskbar doesn''t get the keys' ([Screen]::FrontClass() -notlike '*TrayWnd') "'$([Screen]::FrontClass())' is in front"
     }
     Close-StartMenu
 }
@@ -550,7 +552,7 @@ try {
     if ($Explorer) {
         $hid = [Screen]::HideTaskbar($true)
         $away = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now.Area.Top -ge $screen.Height - 4) { $now } } 8
-        Check 'it hides with the taskbar' ($null -ne $away) "$away"
+        Check 'it hides with the taskbar' ($null -ne $away) "$away, while '$([Screen]::FrontClass())' is in front"
         [void][Screen]::HideTaskbar($hid)
         $now = Wait-For { $now = Get-Mine 'BarometerWidget'; if ($now.Area.Bottom -le $screen.Height) { $now } } 8
         Check 'and comes back with it' ($null -ne $now) "$now"

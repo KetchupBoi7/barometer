@@ -1,8 +1,8 @@
 //! Tells a touch of the mouse or the keyboard that is meant from one that
 //! isn't. The screens stay black until the first one.
 
-/// Milliseconds without any input until it counts. Whoever turned the screens
-/// black may still have a hand on the mouse or a key down.
+/// Milliseconds without any input until movement counts. Whoever turned the
+/// screens black may still have a hand on the mouse. Keys count after this long.
 const QUIET: u32 = 700;
 /// Someone who keeps moving the mouse for this long wants the screens back.
 const LONGEST: u64 = 3_000;
@@ -40,7 +40,8 @@ impl Wake {
             if now.quiet >= QUIET || now.elapsed >= LONGEST {
                 self.from = Some(now.pointer);
             }
-            return false;
+            // A new press is meant, even while the mouse still moves.
+            return now.pressed && now.elapsed >= QUIET.into();
         };
         let moved =
             (now.pointer.0 - from.0).abs() >= NUDGE || (now.pointer.1 - from.1).abs() >= NUDGE;
@@ -78,7 +79,8 @@ impl Keys {
         for key in 1..255_u8 {
             let (index, state) = (usize::from(key), state(key));
             let down = state & 0x8000 != 0;
-            pressed |= state & 1 != 0 || (down && !self.down[index]);
+            // One that is held repeats, which looks like more presses.
+            pressed |= state != 0 && !self.down[index];
             self.down[index] = down;
             self.stuck[index] &= down;
         }
@@ -110,6 +112,7 @@ mod tests {
         let mut keys = Keys::new(none);
         assert!(!keys.look(none) && !keys.any_held());
         assert!(keys.look(only(0x41, 0x8001)) && keys.any_held());
+        assert!(!keys.look(only(0x41, 0x8001)) && keys.any_held());
         assert!(!keys.look(only(0x41, 0x8000)) && keys.any_held());
         assert!(!keys.look(none) && !keys.any_held());
         // Too short for a look while it was down.
@@ -150,6 +153,12 @@ mod tests {
             quiet: 0,
             ..STILL
         };
+        let key = Look {
+            elapsed: 800,
+            pressed: true,
+            ..hand
+        };
+        assert!(Wake::default().look(key));
         assert!(!wake.look(hand) && wake.is_ready());
         let pointer = (530, 500);
         assert!(wake.look(Look { pointer, ..hand }));

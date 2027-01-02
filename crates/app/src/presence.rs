@@ -99,8 +99,9 @@ impl Observer {
         }
         if black::is_on() {
             // The black windows are in front now, but what runs goes on.
-            if let Some((known, ..)) = self.front {
-                process = known;
+            match self.front {
+                Some((known, ..)) => process = known,
+                None => return Default::default(),
             }
         }
         if self

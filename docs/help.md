@@ -152,8 +152,8 @@ What it can't prevent, because Windows leaves no say to programs:
 `powercfg /requests`, as administrator, lists everything that keeps the PC awake.
 
 **Turn the screens black** covers all of them while everything goes on running, and
-keeps the PC awake meanwhile. Input counts once the mouse and the keys have been left
-alone for a moment, so that the click that started it doesn't end it. A mouse that
+keeps the PC awake meanwhile. Movement counts once the mouse has been left alone for
+a moment, so that the hand that started it doesn't end it. A mouse that
 trembles by itself doesn't end it either.
 
 With **Switch them off too**, the screens really go off. That saves power, but some of
